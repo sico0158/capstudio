@@ -1,0 +1,122 @@
+<!doctype html>
+<!-- CapStudio 캡처 그림 편집 창. 스타일은 cui.css: CUI (MIT) Copyright (c) 2026 The CUI authors -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CapStudio 편집</title>
+<link rel="stylesheet" href="cui.css">
+<link rel="stylesheet" href="fonts/pretendard.css">
+<script src="bridge-adapter.js"></script>
+<script src="common.js"></script>
+<style>
+/* 도구 줄 위 여백 18px: 버튼 오른쪽 위에 뜨는 툴팁(common.js data-tt)이 옆 아이콘을 덮지 않을 자리 */
+/* 화면 전용 배치. 색·크기·시간은 cui.css 변수만 쓴다(그리기 색 견본만 값 직접) */
+body{display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-user-select:none}
+.bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:18px 12px 8px;background:var(--surface);border-bottom:1px solid var(--border)}
+.grp{display:flex;align-items:center;gap:6px}
+.bar .right{margin-left:auto}
+.ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.seg.icons button{width:var(--h-sm);padding:0;justify-content:center}
+.seg.nums button{min-width:var(--h-sm);padding:0 8px;justify-content:center}
+.btn.icon{width:var(--h-sm);padding:0}
+.lbl{font-size:12px;color:var(--fg-2);white-space:nowrap}
+.sw{width:22px;height:22px;flex:none;padding:0;border:1px solid var(--edge);border-radius:var(--r-badge);background:var(--c);cursor:pointer;outline:2px solid transparent;outline-offset:2px;
+  transition:outline-color var(--t-state) var(--ease),transform var(--t-row) var(--spring)}
+.sw:active{transform:scale(.97)}
+.sw[aria-pressed="true"]{outline-color:var(--fg)}
+.sw:focus-visible{outline-color:var(--focus)}
+#zoom{min-width:58px}
+.stage{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--page)}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+/* 자르기 남기기·지우기: 도구 줄 높이를 바꾸지 않고 캔버스 위에 뜨는 칸. 자리(left·top)는 annotate.js placeCropBar가 손잡이를 피해 정한다 */
+.cropbar{position:absolute;top:12px;left:12px;z-index:6;display:flex;align-items:center;gap:6px;padding:6px 6px 6px 14px;border:1px solid var(--border);border-radius:var(--r-panel);background:var(--raised);box-shadow:var(--float);
+  opacity:0;visibility:hidden;transform:translateY(6px) scale(.96);
+  transition:opacity var(--t-leave) var(--ease),transform var(--t-leave) var(--ease),visibility 0s linear var(--t-leave)}
+.cropbar[data-open]{opacity:1;visibility:visible;transform:none;transition:opacity var(--t-pop) var(--spring),transform var(--t-pop) var(--spring)}
+.cropbar .btn{border-radius:var(--r-item)}
+.cropbar .val{margin-right:6px;color:var(--fg-2);white-space:nowrap}
+.cropbar .lbl{margin-left:10px}
+.cropbar .grp{margin-right:6px}
+.sw.none{display:grid;place-items:center;overflow:hidden}
+.sw.none svg{width:20px;height:20px;display:block}
+/* 텍스트 입력 칸: 캔버스 위 클릭한 자리에 뜬다 */
+.ted{position:absolute;z-index:5;margin:0;padding:0;border:0;border-radius:0;outline:1px dashed var(--focus);outline-offset:3px;background:transparent;resize:none;overflow:hidden;white-space:pre;
+  font-family:inherit;font-weight:500;line-height:1.25;field-sizing:content;min-width:1em;user-select:text;-webkit-user-select:text}
+</style>
+</head>
+<body>
+<div class="bar" id="bar">
+  <div class="seg icons" id="tools" role="group" aria-label="도구">
+    <button type="button" data-tool="select" data-tt="선택·이동" aria-label="선택·이동"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5l14 7.5-6 2-2.2 6z"/></svg></button>
+    <button type="button" data-tool="rect" data-tt="사각형" aria-label="사각형"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="13" rx="1.5"/></svg></button>
+    <button type="button" data-tool="ellipse" data-tt="원" aria-label="원"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="8.5" ry="7"/></svg></button>
+    <button type="button" data-tool="arrow" data-tt="화살표" aria-label="화살표"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5"/><path d="M10 5h9v9"/></svg></button>
+    <button type="button" data-tool="highlight" data-tt="형광펜" aria-label="형광펜"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4l5.5 5.5-8 8H6.5v-5.5z"/><path d="M4 21h16"/></svg></button>
+    <button type="button" data-tool="pen" data-tt="볼펜" aria-label="볼펜"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3.5l3.5 3.5L9 18.5 4.5 19.5 5.5 15z"/><path d="M14 6.5l3.5 3.5"/><path d="M12.5 21c1.4-1.8 2.6-1.8 3.8-.6s2.6.8 4.2-.9"/></svg></button>
+    <button type="button" data-tool="eraser" data-tt="지우개" aria-label="지우개"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 19.5L3.9 14.9a1.6 1.6 0 0 1 0-2.3l8.7-8.7a1.6 1.6 0 0 1 2.3 0l5.2 5.2a1.6 1.6 0 0 1 0 2.3l-8.1 8.1z"/><path d="M8.2 8.3l7.5 7.5"/><path d="M8.5 19.5h12"/></svg></button>
+    <button type="button" data-tool="number" data-tt="번호" aria-label="번호"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10.5 9.5l2-1.5v8"/></svg></button>
+    <button type="button" data-tool="text" data-tt="텍스트" aria-label="텍스트"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h14v2"/><path d="M12 5v14"/><path d="M9.5 19h5"/></svg></button>
+    <button type="button" data-tool="mosaic" data-tt="모자이크" aria-label="모자이크"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M9.33 4v16"/><path d="M14.67 4v16"/><path d="M4 9.33h16"/><path d="M4 14.67h16"/></svg></button>
+    <button type="button" data-tool="blur" data-tt="블러" aria-label="블러"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c3.5 4 6 7 6 10a6 6 0 0 1-12 0c0-3 2.5-6 6-10z"/></svg></button>
+    <button type="button" data-tool="crop" data-tt="자르기" aria-label="자르기"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v14h14"/><path d="M3 7h14v14"/></svg></button>
+  </div>
+  <div class="grp" id="colors" role="group" aria-label="색">
+    <button type="button" class="sw" data-color="#ff3b30" style="--c:#ff3b30" data-tt="빨강" aria-label="빨강"></button>
+    <button type="button" class="sw" data-color="#ff9500" style="--c:#ff9500" data-tt="주황" aria-label="주황"></button>
+    <button type="button" class="sw" data-color="#ffd60a" style="--c:#ffd60a" data-tt="노랑" aria-label="노랑"></button>
+    <button type="button" class="sw" data-color="#34c759" style="--c:#34c759" data-tt="초록" aria-label="초록"></button>
+    <button type="button" class="sw" data-color="#0a84ff" style="--c:#0a84ff" data-tt="파랑" aria-label="파랑"></button>
+    <button type="button" class="sw" data-color="#bf5af2" style="--c:#bf5af2" data-tt="보라" aria-label="보라"></button>
+    <button type="button" class="sw" data-color="#ffffff" style="--c:#ffffff" data-tt="흰색" aria-label="흰색"></button>
+    <button type="button" class="sw" data-color="#000000" style="--c:#000000" data-tt="검정" aria-label="검정"></button>
+  </div>
+  <div class="grp">
+    <span class="lbl">두께</span><span class="info" data-tip="선 두께. 모자이크와 블러는 두꺼울수록 강하게 적용. 지우개는 두꺼울수록 크게 지움"></span>
+    <div class="seg icons" id="widths" role="group" aria-label="두께">
+      <button type="button" data-w="2" data-tt="두께 2" aria-label="두께 2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:1.5"><path d="M5 12h14"/></svg></button>
+      <button type="button" data-w="4" data-tt="두께 4" aria-label="두께 4"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:3"><path d="M5 12h14"/></svg></button>
+      <button type="button" data-w="6" data-tt="두께 6" aria-label="두께 6"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:5"><path d="M5 12h14"/></svg></button>
+      <button type="button" data-w="10" data-tt="두께 10" aria-label="두께 10"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:7.5"><path d="M5.5 12h13"/></svg></button>
+    </div>
+  </div>
+  <div class="grp">
+    <span class="lbl">글자 크기</span><span class="info" data-tip="텍스트와 번호의 크기. 텍스트는 Enter로 확정, Shift+Enter로 줄바꿈, Esc로 취소"></span>
+    <div class="seg nums num" id="sizes" role="group" aria-label="글자 크기">
+      <button type="button" data-fs="16">16</button>
+      <button type="button" data-fs="24">24</button>
+      <button type="button" data-fs="36">36</button>
+      <button type="button" data-fs="56">56</button>
+    </div>
+  </div>
+  <div class="grp">
+    <button type="button" class="btn sm ghost icon" id="undo" data-tt="되돌리기 (Ctrl+Z)" aria-label="되돌리기" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5L3.5 9.5 8 14"/><path d="M3.5 9.5h11a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+    <button type="button" class="btn sm ghost icon" id="redo" data-tt="다시 실행 (Ctrl+Y)" aria-label="다시 실행" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5l4.5 4.5L16 14"/><path d="M20.5 9.5h-11a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+    <button type="button" class="btn sm ghost num" id="zoom" data-tt="화면 맞춤" aria-label="화면 맞춤">100%</button><span class="info" data-tip="휠로 확대·축소, Space를 누른 채 드래그하거나 가운데 버튼으로 이동. 배율을 누르면 화면에 맞춤"></span>
+  </div>
+  <div class="grp right">
+    <button type="button" class="btn sm primary" id="copy" data-tt="Ctrl+C" disabled>복사</button>
+    <button type="button" class="btn sm" id="save" data-tt="Ctrl+S" disabled>저장</button>
+    <button type="button" class="btn sm" id="saveAs" disabled>다른 이름으로 저장</button>
+    <button type="button" class="btn sm" id="pin" data-tt="Ctrl+P" disabled>핀 고정</button>
+  </div>
+</div>
+<div class="stage" id="stage">
+  <canvas id="cv"></canvas>
+  <div class="cropbar" id="cropbar" role="group" aria-label="자르기" inert>
+    <span class="val num" id="cropSize"></span>
+    <button type="button" class="btn sm primary" id="cropKeep" data-tt="Enter">남기기</button>
+    <span class="lbl">채움</span><span class="info" data-tip="지우기를 누를 때 선택 영역을 채울 색. 투명은 그 자리를 비움"></span>
+    <div class="grp" id="fills" role="group" aria-label="채움">
+      <button type="button" class="sw none" data-fill="none" style="--c:#1c1c1c" data-tt="투명" aria-label="투명"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="#8c8c8c" d="M0 0h5v5H0zM10 0h5v5h-5zM5 5h5v5H5zM15 5h5v5h-5zM0 10h5v5H0zM10 10h5v5h-5zM5 15h5v5H5zM15 15h5v5h-5z"/></svg></button>
+      <button type="button" class="sw" data-fill="white" style="--c:#ffffff" data-tt="흰색" aria-label="흰색"></button>
+      <button type="button" class="sw" data-fill="black" style="--c:#000000" data-tt="검정" aria-label="검정"></button>
+      <button type="button" class="sw" data-fill="color" id="fillColor" data-tt="선택색" aria-label="선택색"></button>
+    </div>
+    <button type="button" class="btn sm" id="cropErase" data-tt="Delete">지우기</button>
+    <button type="button" class="btn sm ghost" id="cropCancel" data-tt="Esc">취소</button>
+  </div>
+</div>
+<script src="annotate.js"></script>
+</body>
+</html>

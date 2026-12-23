@@ -1,0 +1,17 @@
+/* 업데이트: 실행 창 위 안내 칸(.upd)과 설정의 진행 막대. 색·크기·시간은 cui.css 변수만 쓴다 */
+.upd{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px;margin-bottom:10px;padding:8px 8px 8px 12px;border:1px solid var(--border);border-radius:var(--r-panel);background:var(--surface)}
+.upd>*{animation:upd-in var(--t-state) var(--ease) both}
+.upd .ut{font-weight:500;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upd .ut.bad{color:var(--bad)}
+.upd .us{display:block;font-size:12px;line-height:17px;color:var(--fg-2);font-variant-numeric:tabular-nums}
+.upd .us.warn{color:var(--warn)}
+.upd .us.wide{grid-column:1 / -1;overflow-wrap:anywhere}
+.upd .ua{display:flex;gap:6px;min-height:var(--h-sm)}
+.upd .ua .btn{padding:0 9px}
+.upd-bar{height:6px;border-radius:9999px;background:var(--muted);overflow:hidden}
+.upd .upd-bar{grid-column:1 / -1;margin:6px 4px 2px 0}
+.upd-bar i{display:block;width:0;height:100%;border-radius:9999px;background:var(--primary);transition:width var(--t-state) var(--ease)}
+.row .v .upd-bar{flex:1 0 100%;max-width:280px}
+.field.proxy{width:220px;max-width:100%}
+@keyframes upd-in{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){.upd>*{animation:none}}

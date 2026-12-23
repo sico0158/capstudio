@@ -1,0 +1,383 @@
+@import url('fonts/pretendard.css');
+/* CapStudio 영상·GIF 편집기: CUI 다크 + 한 화면 배치.
+   CUI (MIT) Copyright (c) 2026 The CUI authors — https://github.com/yappologistic/CUI (값의 출처는 cui.css 머리 주석)
+   원본 editor.html의 요소 id·스크립트는 그대로 두고, 이 파일과 editor-layout.js가 모양과 자리만 바꾼다.
+   원본 스타일·인라인 style을 덮어야 해서 !important를 쓴다. 색·크기·시간은 아래 변수만 쓴다. */
+:root{
+  --page:#121212; --surface:#181818; --raised:#1f1f1f; --muted:#242424;
+  --fg:#f2f2f2; --fg-2:#b4b4b4; --fg-3:#8c8c8c;
+  --border:#2b2b2b; --border-subtle:#222222; --edge:#676767;
+  --hover:rgba(242,242,242,.05); --active:rgba(242,242,242,.075);
+  --btn:rgba(242,242,242,.065); --btn-hover:rgba(242,242,242,.10); --btn-press:rgba(242,242,242,.13);
+  --primary:#e8e8e8; --primary-fg:#141414;
+  --ok:#55d69f; --warn:#f2bd68; --bad:#f2716c; --info:#7cc4f0;
+  --focus:rgba(85,173,255,.9);
+  --float:0 12px 32px -4px rgba(0,0,0,.42),0 1px 3px rgba(0,0,0,.28);
+  --h-sm:30px; --h-md:36px; --h-lg:44px;
+  --r-control:10px; --r-panel:14px; --r-surface:18px; --r-item:8px; --r-badge:5px;
+  --t-row:100ms; --t-hover:140ms; --t-state:180ms; --t-open:320ms; --t-pop:280ms; --t-leave:160ms;
+  --ease:cubic-bezier(.22,1,.36,1); --spring:cubic-bezier(.16,1,.3,1);
+  --side-w:156px; --insp-w:336px;
+  /* 단추 위계(항목 466): 주요 p · 보조 s · 미세 g · 위험 d · 꺼짐 dis */
+  --p-bg:#f4f4f5; --p-fg:#09090b; --p-hover:#ffffff; --p-press:#d4d4d8;
+  --s-bg:rgba(242,242,242,.04); --s-hover:rgba(242,242,242,.085); --s-press:rgba(242,242,242,.12); --s-fg:#dedede; --s-border:#303030; --s-border-hover:#454545;
+  --g-hover:rgba(242,242,242,.08); --grp-bg:rgba(242,242,242,.018);
+  --d-fg:#f4a29e; --d-fg-hover:#ffc0bc; --d-border:rgba(242,113,108,.36); --d-border-hover:rgba(242,113,108,.62); --d-hover:rgba(242,113,108,.12);
+  --dis-bg:rgba(242,242,242,.018); --dis-fg:#5c5c5c; --dis-border:#222222;
+  --tl-pad:14px;
+  color-scheme:dark;
+}
+@media (min-width:1500px){:root{--side-w:172px;--insp-w:380px}}
+
+/* ---------- 바탕·글자 ---------- */
+/* 첫 그리기 가림(2026-12-22 항목 634): 이 화면은 원본 GIF Studio 스타일(보라)로 먼저 그려지고 맨 끝 editor-layout.js가 돌아야 새 모양이 된다.
+   그 사이 프레임이 보이지 않게 배치가 끝날 때까지(html.cs-ready, bridge-adapter.js가 붙임) 바탕색만 보인다.
+   전환도 같이 꺼서 옛 단추 색에서 새 색으로 바뀌는 중간 색이 보이지 않게 한다 */
+html{background:var(--page)!important}
+html:not(.cs-ready){overflow:hidden!important} /* 옛 배치가 길어 생기는 스크롤 막대도 숨김 */
+html:not(.cs-ready) body{opacity:0!important}
+html:not(.cs-ready) body,html:not(.cs-ready) body *{transition:none!important;animation:none!important}
+html,body{height:100%}
+body.cs-shell{margin:0;background:var(--page)!important;color:var(--fg);font-family:Pretendard,Inter,ui-sans-serif,system-ui,"Segoe UI","Malgun Gothic",sans-serif;font-size:13px;line-height:1.5;font-weight:400;-webkit-font-smoothing:antialiased;overflow:hidden}
+body.cs-shell button,body.cs-shell input,body.cs-shell select,body.cs-shell textarea{font-family:inherit}
+body.cs-shell h1,body.cs-shell h2,body.cs-shell h3,body.cs-shell b,body.cs-shell strong,body.cs-shell summary{font-weight:500}
+body.cs-shell h2{font-size:15px;letter-spacing:0}
+body.cs-shell h3{font-size:14px;letter-spacing:0;color:var(--fg)!important}
+body.cs-shell *{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
+body.cs-shell *:not(svg):not(svg *){border-color:var(--border)!important}
+body.cs-shell :focus{outline:none}
+body.cs-shell :focus-visible{outline:2px solid var(--focus)!important;outline-offset:2px}
+body.cs-shell label{color:var(--fg-2)!important;font-size:12px}
+body.cs-shell .small,body.cs-shell .sub,body.cs-shell .hint,body.cs-shell .scene-help,body.cs-shell .thumb-note{color:var(--fg-2)!important}
+body.cs-shell .stat{color:var(--fg)!important;font-variant-numeric:tabular-nums}
+body.cs-shell a{color:var(--fg)!important;text-decoration:underline;text-decoration-color:var(--edge);text-underline-offset:3px}
+body.cs-shell kbd{border:1px solid var(--border)!important;border-radius:var(--r-badge)!important;background:var(--muted)!important;color:var(--fg)!important;padding:1px 5px;font-family:inherit;font-size:12px}
+
+/* ---------- 단추 위계(2026-12-21 항목 466, CUI 단색 고대비) ----------
+   1 주요(.primary): 흰 바탕·진한 글자. 칸마다 주인공 행동 하나(재생·내보내기·실행 단추)
+   2 보조(기본 button): 옅은 바탕 + 얇은 선
+   3 미세 조작(.cs-grp 안, .cs-ghost): 바탕·선 없음, 묶음 칸 안에 가라앉힘
+   4 위험(.cs-danger): 붉은 글자·옅은 붉은 선 / 꺼짐(:disabled): 어떤 단추든 가장 어둡게(주요 단추도 흰 바탕을 버림)
+   높이 30, 모서리 10, 누르면 0.97 */
+body.cs-shell button{font-size:13px;font-weight:500;line-height:20px;min-height:var(--h-sm);height:auto;padding:4px 11px!important;border:1px solid transparent!important;border-radius:var(--r-control)!important;background:var(--s-bg)!important;color:var(--s-fg)!important;box-shadow:none!important;cursor:pointer;white-space:nowrap;
+  transition:background-color var(--t-hover) var(--ease),border-color var(--t-hover) var(--ease),color var(--t-hover) var(--ease),transform var(--t-row) var(--spring)}
+body.cs-shell button:not(.cs-x){border-color:var(--s-border)!important}
+body.cs-shell button:hover:not(:disabled){background:var(--s-hover)!important;color:var(--fg)!important}
+body.cs-shell button:not(.cs-x):hover:not(:disabled){border-color:var(--s-border-hover)!important}
+body.cs-shell button:active:not(:disabled){background:var(--s-press)!important;transform:scale(.97)}
+body.cs-shell button.primary:not(.cs-x){background:var(--p-bg)!important;color:var(--p-fg)!important;border-color:var(--p-bg)!important}
+body.cs-shell button.primary:not(.cs-x):hover:not(:disabled){background:var(--p-hover)!important;border-color:var(--p-hover)!important;color:var(--p-fg)!important}
+body.cs-shell button.primary:not(.cs-x):active:not(:disabled){background:var(--p-press)!important;border-color:var(--p-press)!important}
+body.cs-shell button.cs-ghost:not(.cs-x){background:transparent!important;border-color:transparent!important;color:var(--fg-2)!important}
+body.cs-shell button.cs-ghost:not(.cs-x):hover:not(:disabled){background:var(--g-hover)!important;color:var(--fg)!important;border-color:transparent!important}
+body.cs-shell button.cs-danger:not(.cs-x){background:transparent!important;color:var(--d-fg)!important;border-color:var(--d-border)!important}
+body.cs-shell button.cs-danger:not(.cs-x):hover:not(:disabled){background:var(--d-hover)!important;border-color:var(--d-border-hover)!important;color:var(--d-fg-hover)!important}
+body.cs-shell button:disabled,body.cs-shell button:not(.cs-x):disabled,body.cs-shell button.primary:not(.cs-x):disabled,body.cs-shell button.cs-danger:not(.cs-x):disabled{opacity:1;cursor:default;background:var(--dis-bg)!important;color:var(--dis-fg)!important;border-color:var(--dis-border)!important}
+body.cs-shell button.cs-ghost:not(.cs-x):disabled{background:transparent!important;border-color:transparent!important}
+/* 재생: 재생 막대의 주인공. 조금 더 크고 넓게 */
+body.cs-shell #editor>.controls #play{min-height:34px;padding:5px 22px!important;font-size:14px;margin:0 2px}
+/* 미세 조작 묶음: 칸 하나에 고스트 단추를 모음(개별 상자 없음) */
+body.cs-shell .cs-grp{display:inline-flex;align-items:center;gap:1px;padding:2px;border:1px solid var(--border-subtle)!important;border-radius:var(--r-control);background:var(--grp-bg)}
+body.cs-shell .cs-grp button:not(.cs-x){min-height:26px;height:26px;padding:0 9px!important;font-weight:400;background:transparent!important;border-color:transparent!important;color:var(--fg-2)!important;border-radius:var(--r-item)!important}
+body.cs-shell .cs-grp button:not(.cs-x):hover:not(:disabled){background:var(--g-hover)!important;color:var(--fg)!important;border-color:transparent!important}
+body.cs-shell .cs-grp button:not(.cs-x):disabled{background:transparent!important;border-color:transparent!important;color:var(--dis-fg)!important}
+body.cs-shell .cs-gdiv{width:1px;height:14px;background:var(--border);margin:0 2px;flex:none}
+
+/* ---------- 입력 칸: 진한 선(edge), 높이 30 ---------- */
+body.cs-shell input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),body.cs-shell select,body.cs-shell textarea{
+  font-size:13px;min-height:var(--h-sm);height:var(--h-sm);padding:0 10px!important;border:1px solid var(--edge)!important;border-radius:var(--r-control)!important;background:transparent!important;color:var(--fg)!important;box-shadow:none!important;transition:border-color var(--t-hover) var(--ease)}
+body.cs-shell textarea{height:auto;padding:6px 10px!important}
+body.cs-shell input::placeholder{color:var(--fg-3)!important}
+body.cs-shell input:hover:not(:disabled),body.cs-shell select:hover:not(:disabled){border-color:color-mix(in oklab,var(--edge) 60%,var(--fg))!important}
+body.cs-shell input:focus,body.cs-shell select:focus{border-color:var(--fg-2)!important}
+body.cs-shell select option{background:var(--raised);color:var(--fg)}
+body.cs-shell input[type=checkbox],body.cs-shell input[type=radio]{accent-color:var(--primary)}
+body.cs-shell input[type=range]{accent-color:var(--fg-2)!important}
+body.cs-shell input[type=color]{width:44px;height:var(--h-sm);padding:2px;border:1px solid var(--edge)!important;border-radius:var(--r-item)!important;background:transparent!important}
+body.cs-shell input:disabled,body.cs-shell select:disabled{opacity:.45}
+
+/* ---------- 전체 틀: 옆 메뉴 | 가운데 | 오른쪽 인스펙터. 창 높이 안에 다 들어가고 바깥 스크롤 없음 ---------- */
+body.cs-shell .app{display:grid!important;grid-template-columns:var(--side-w) minmax(0,1fr) var(--insp-w)!important;height:100vh;align-items:stretch!important;gap:0!important;min-height:0}
+body.cs-shell.cs-tab-other .app{grid-template-columns:var(--side-w) minmax(0,1fr)!important}
+
+/* 옆 메뉴 */
+body.cs-shell .side{position:static!important;height:100vh!important;overflow-y:auto;padding:12px 8px!important;background:var(--page)!important;border-right:1px solid var(--border)!important;display:flex!important;flex-direction:column;gap:2px}
+body.cs-shell .logo{font-size:14px!important;font-weight:500;letter-spacing:0!important;margin:2px 10px 14px!important;color:var(--fg)!important}
+body.cs-shell .logo b{color:var(--fg)!important;font-weight:500}
+body.cs-shell .nav{display:flex!important;align-items:center;gap:10px;width:100%;height:34px;min-height:34px;margin:0!important;padding:0 10px!important;background:transparent!important;color:var(--fg-2)!important;text-align:left;justify-content:flex-start;border-radius:var(--r-item)!important;font-weight:400}
+body.cs-shell .nav:hover:not(:disabled){background:var(--hover)!important;color:var(--fg)!important}
+body.cs-shell .nav.active{background:rgba(242,242,242,.10)!important;color:var(--fg)!important;box-shadow:inset 2px 0 0 var(--fg)!important}
+body.cs-shell .side button.nav:not(.cs-x),body.cs-shell .side button.nav:not(.cs-x):hover:not(:disabled){border-color:transparent!important}
+body.cs-shell .nav:active:not(:disabled){transform:scale(.98)}
+body.cs-shell .nav svg,body.cs-shell .cs-ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body.cs-shell .cs-side-sep{height:1px;background:var(--border);margin:8px 6px;flex:none}
+
+/* 가운데. 열을 minmax(0,1fr)로 묶어 긴 파일 이름이 가운데 칸을 넓혀 내보내기·음소거 단추를 밀어내지 않게 함 */
+body.cs-shell .main{padding:0!important;min-width:0;height:100vh;overflow:hidden;background:var(--page)!important}
+body.cs-shell .main>.section{display:none!important}
+body.cs-shell .main>.section.active{display:block!important;height:100%;overflow:auto;padding:16px 24px 32px!important;max-width:none!important;margin:0!important}
+body.cs-shell .main>#editor.section.active{display:grid!important;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto;gap:8px;overflow:hidden;padding:8px 14px 12px!important}
+
+/* 머리 1줄 */
+body.cs-shell #editor>.top{display:flex!important;align-items:center;gap:8px;min-height:36px;margin:0!important;padding:0!important;flex-wrap:nowrap}
+body.cs-shell #editor>.top>div:first-child{display:flex;align-items:baseline;gap:10px;min-width:0;flex:1}
+/* 안 B(항목 471): 머리 줄은 파일 정보와 불러오기·내보내기만. '영상 편집' 제목은 왼쪽 메뉴가 대신한다 */
+body.cs-shell #editor>.top h2{display:none!important}
+body.cs-shell #editor>.top .sub{display:none!important}
+body.cs-shell #fileInfo{color:var(--fg-2)!important;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-variant-numeric:tabular-nums}
+body.cs-shell #editor>.top button{flex:none}
+/* 알림(#message): 미리보기 왼쪽 아래 3초 토스트. 누르기를 막지 않음. 열림 280ms·닫힘 160ms */
+body.cs-shell #message.cs-toast{position:absolute;left:12px;bottom:12px;z-index:20;max-width:min(360px,calc(100% - 24px));margin:0!important;padding:8px 12px!important;border:1px solid var(--border)!important;border-radius:var(--r-control);background:rgba(28,28,28,.96)!important;box-shadow:var(--float);color:var(--fg)!important;font-size:12px;line-height:1.45;pointer-events:none;
+  opacity:0;transform:translateY(6px) scale(.96);visibility:hidden;transition:opacity var(--t-leave) var(--ease),transform var(--t-leave) var(--ease),visibility 0s linear var(--t-leave)}
+body.cs-shell #message.cs-toast[data-open="true"]{opacity:1;transform:none;visibility:visible;transition:opacity var(--t-pop) var(--spring),transform var(--t-pop) var(--spring),visibility 0s}
+body.cs-shell .quick-export{display:none!important}
+body.cs-shell .quick-export-label,body.cs-shell .quick-export-heading strong,body.cs-shell .quick-export-heading span{color:var(--fg-2)!important}
+
+/* 미리보기: 남은 높이를 다 쓰고 스크롤해도 안 사라짐(가운데는 스크롤하지 않음) */
+body.cs-shell #drop.preview{min-height:0!important;height:auto!important;margin:0!important;border:1px solid var(--border)!important;border-radius:var(--r-panel)!important;background:var(--surface)!important;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;outline-color:var(--fg-2)!important}
+body.cs-shell #drop.preview.drop{outline:2px dashed var(--fg-2)!important;outline-offset:-8px}
+body.cs-shell #drop video{max-width:none!important;max-height:none!important;flex:none}
+body.cs-shell #empty{color:var(--fg-2)!important;padding:24px!important;display:flex;flex-direction:column;align-items:center;gap:10px;font-size:13px}
+body.cs-shell #empty strong{display:block;color:var(--fg);font-size:14px}
+body.cs-shell #empty .cs-ic{width:28px;height:28px;color:var(--fg-3)}
+
+/* 재생 바(항목 471): 왼쪽 타임코드 | 가운데 재생 묶음 | 오른쪽 전체 씬 미리보기·음소거. 아래 줄은 전체 씬 미리보기 중에만 */
+body.cs-shell #editor>.controls{display:flex!important;flex-direction:column;gap:6px;margin:0!important;padding:0!important;background:none!important;border:0!important;min-height:var(--h-md);container-type:inline-size;align-items:stretch!important}
+body.cs-shell .cs-tbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;min-height:var(--h-md)}
+body.cs-shell .cs-tb-l{justify-self:start;display:flex;align-items:center;gap:6px;min-width:0;position:relative}
+body.cs-shell .cs-tb-c{display:flex;align-items:center;gap:4px}
+body.cs-shell .cs-tb-r{justify-self:end;display:flex;align-items:center;gap:6px}
+/* 좁은 창(재생 바 폭 620px 미만): 재생 묶음을 윗줄 가운데, 타임코드·전체 씬·음소거를 아랫줄 양 끝으로 */
+@container (max-width:620px){
+  body.cs-shell .cs-tbar{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'c c' 'l r';row-gap:6px}
+  body.cs-shell .cs-tb-c{grid-area:c;justify-self:center}
+  body.cs-shell .cs-tb-l{grid-area:l}
+  body.cs-shell .cs-tb-r{grid-area:r}
+}
+body.cs-shell #clock{display:none!important}
+body.cs-shell button.cs-icbtn:not(.cs-x){width:30px;min-width:30px;padding:0!important;display:inline-flex;align-items:center;justify-content:center}
+body.cs-shell button.cs-icbtn .cs-ic{width:15px;height:15px}
+body.cs-shell button.cs-step:not(.cs-x){height:30px;padding:0 9px!important;font-size:12px;font-weight:400}
+body.cs-shell button.cs-ghost[aria-pressed="true"]:not(.cs-x),body.cs-shell button.cs-ghost[aria-expanded="true"]:not(.cs-x){background:var(--active)!important;color:var(--fg)!important;border-color:var(--border)!important}
+/* 재생: 재생 막대의 주인공(흰 바탕). 아이콘은 글자 기호 대신 CSS로(재생 ▶ / 일시정지 ‖) */
+body.cs-shell #editor>.controls #play{min-height:34px;height:34px;padding:0 20px!important;font-size:13px;margin:0 2px;display:inline-flex;align-items:center;gap:7px}
+body.cs-shell #play::before{content:'';width:11px;height:12px;flex:none;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
+body.cs-shell #play.cs-playing::before{width:10px;background:transparent;border-left:3.5px solid currentColor;border-right:3.5px solid currentColor;box-sizing:border-box;clip-path:none}
+/* 타임코드: 누르면 시간 입력 칸으로 바뀜 */
+body.cs-shell button.cs-tc:not(.cs-x){height:30px;padding:0 10px!important;border-color:transparent!important;background:transparent!important;color:var(--fg)!important;border-radius:var(--r-item)!important;font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
+body.cs-shell button.cs-tc:not(.cs-x):hover:not(:disabled){background:var(--hover)!important;border-color:var(--border)!important}
+body.cs-shell button.cs-tc:not(.cs-x):disabled{background:transparent!important;border-color:transparent!important;color:var(--fg-2)!important}
+body.cs-shell .cs-tc-tot{color:var(--fg-3);font-weight:400}
+body.cs-shell button.cs-tc:disabled .cs-tc-tot{color:var(--fg-3)}
+body.cs-shell .cs-tc-edit{display:inline-flex;align-items:center;gap:4px;min-width:0}
+body.cs-shell #exactSeekTime:not(#cs-n1){width:118px!important;height:30px;min-width:0!important;max-width:none!important;flex:none!important;font-variant-numeric:tabular-nums}
+/* 잘못 입력했을 때의 알림은 입력 칸 위 작은 말풍선(재생 묶음을 밀거나 가리지 않음) */
+body.cs-shell #exactSeekStatus{position:absolute;left:0;bottom:calc(100% + 6px);z-index:30;padding:5px 10px;border:1px solid var(--d-border)!important;border-radius:var(--r-item);background:var(--raised);box-shadow:var(--float);color:var(--d-fg)!important;font-size:12px;white-space:nowrap;pointer-events:none}
+body.cs-shell .cs-allrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+body.cs-shell #allPreviewStatus{color:var(--fg-2)!important}
+body.cs-shell #allTimeline{flex:1 1 100%;margin:2px 0 0!important}
+body.cs-shell #allTimeline label{display:flex;gap:8px;margin:0 0 2px!important}
+body.cs-shell .cs-sep{width:1px;height:18px;background:var(--border);margin:0 4px;flex:none}
+
+/* 타임라인 도크(항목 471): 동작 1줄 · 중간 삭제 서랍 · 눈금자 + 썸네일 한 띠(트림 손잡이 겹침) */
+body.cs-shell .timeline{margin:0!important;padding:8px 12px 10px!important;border:1px solid var(--border)!important;border-radius:var(--r-panel)!important;background:var(--surface)!important;display:flex;flex-direction:column;gap:6px;position:relative}
+body.cs-shell .cs-tlbar{display:flex;align-items:center;gap:6px;row-gap:6px;min-height:32px;flex-wrap:wrap;min-width:0}
+body.cs-shell .cs-tlbar-r{margin-left:auto;display:flex;align-items:center;gap:6px;min-width:0}
+body.cs-shell .cs-range{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--fg-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+body.cs-shell .cs-range input.cs-rin:not(#cs-n1){width:76px;height:26px;min-height:26px;padding:0 6px!important;font-size:12px;text-align:center;border-color:var(--border)!important;border-radius:var(--r-item)!important;background:var(--page)!important}
+body.cs-shell .cs-range input.cs-rin:not(#cs-n1):hover:not(:disabled){border-color:var(--edge)!important}
+body.cs-shell .cs-range input.cs-rin:not(#cs-n1):focus{border-color:var(--fg)!important}
+body.cs-shell .cs-tilde{color:var(--fg-3)}
+body.cs-shell .cs-dur{height:24px;padding:0 8px;border-radius:var(--r-badge);background:var(--muted);color:var(--fg);font-size:12px;display:inline-flex;align-items:center;font-variant-numeric:tabular-nums}
+/* 중간 삭제 서랍: 높이 전환(열림 320ms 스프링 · 닫힘 220ms). 닫히면 안의 단추에 초점이 안 감 */
+body.cs-shell .cs-drawer{display:grid;grid-template-rows:0fr;opacity:0;margin-top:-6px;visibility:hidden;
+  transition:grid-template-rows 220ms var(--ease),opacity var(--t-leave) var(--ease),margin-top 220ms var(--ease),visibility 0s linear 220ms}
+body.cs-shell .cs-drawer[data-open="true"]{grid-template-rows:1fr;opacity:1;margin-top:0;visibility:visible;
+  transition:grid-template-rows var(--t-open) var(--spring),opacity var(--t-state) var(--ease) 40ms,margin-top var(--t-open) var(--spring),visibility 0s}
+body.cs-shell .cs-drawer-in{overflow:hidden;min-height:0}
+body.cs-shell .cs-drawer-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--border)!important;border-radius:var(--r-control);background:var(--page)}
+body.cs-shell #csCutRow{display:inline-flex!important;flex:1;flex-wrap:wrap;align-items:center;gap:6px;margin:0!important}
+body.cs-shell #csCutInfo{color:var(--d-fg)!important;margin-left:auto;font-variant-numeric:tabular-nums;font-size:12px}
+body.cs-shell .cs-tlabel{color:var(--fg-3);font-size:12px;white-space:nowrap}
+/* 정밀 이동 팝오버: 동작 줄 위로 뜸. 열림 280ms 스프링 · 닫힘 160ms */
+body.cs-shell .cs-pop-anchor{position:relative;display:inline-flex}
+body.cs-shell .cs-pop{position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;min-width:268px;display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border)!important;border-radius:var(--r-panel);background:var(--raised);box-shadow:var(--float);
+  opacity:0;transform:translateY(6px) scale(.96);transform-origin:left bottom;visibility:hidden;pointer-events:none;transition:opacity var(--t-leave) var(--ease),transform var(--t-leave) var(--ease),visibility 0s linear var(--t-leave)}
+body.cs-shell .cs-pop[data-open="true"]{opacity:1;transform:none;visibility:visible;pointer-events:auto;transition:opacity var(--t-pop) var(--spring),transform var(--t-pop) var(--spring),visibility 0s}
+body.cs-shell .cs-pop-h{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--fg-2)}
+body.cs-shell .cs-pop-k{color:var(--fg-3);font-variant-numeric:tabular-nums}
+body.cs-shell .cs-pop-row{display:flex;align-items:center;gap:4px}
+body.cs-shell .cs-pop-row.cs-grp button{flex:1}
+body.cs-shell .cs-pop-row input:not(#cs-n1){flex:1;min-width:0;height:28px;min-height:28px;font-size:12px}
+body.cs-shell .cs-pop-row>button{flex:none;min-height:28px;height:28px}
+body.cs-shell .cs-pop-msg{font-size:12px;color:var(--d-fg)}
+body.cs-shell .cs-pop-msg:empty{display:none}
+body.cs-shell #thumbNote{display:none!important}
+/* 썸네일: 한 띠(칸 사이 2px, 바깥 테두리 하나). 시간은 위 눈금자가 보여 주므로 썸네일 안 시간 글은 숨김 */
+body.cs-shell #thumbStrip{margin:0!important;min-height:0!important;height:52px;gap:2px!important;border:1px solid var(--border)!important;border-radius:6px;overflow:hidden;background:#101010;cursor:pointer;touch-action:none}
+body.cs-shell #thumbStrip>.small{align-self:center;grid-column:1/-1;text-align:center}
+body.cs-shell #thumbStrip .thumb{aspect-ratio:auto!important;height:100%!important;min-height:0!important;padding:0!important;border:0!important;border-radius:0!important;background:var(--muted)!important;transform:none;cursor:pointer}
+body.cs-shell #thumbStrip .thumb:active:not(:disabled){transform:none}
+body.cs-shell #thumbStrip .thumb span{display:none!important}
+body.cs-shell .range-track{background:var(--fg-2)!important}
+body.cs-shell .cs-cut-band{background:var(--bad)!important}
+
+/* ---------- 오른쪽 인스펙터: 편집 · 텍스트 · 씬 · 내보내기 ---------- */
+body.cs-shell .panel{position:static!important;height:100vh!important;max-height:none!important;overflow:hidden!important;padding:0!important;display:flex!important;flex-direction:column;gap:0!important;background:var(--surface)!important;border-left:1px solid var(--border)!important;border-top:0!important;grid-column:auto!important}
+body.cs-shell.cs-tab-other .panel{display:none!important}
+body.cs-shell .cs-itabs{display:flex;gap:2px;padding:3px;margin:10px 12px 6px;border-radius:var(--r-control);background:var(--muted);flex:none}
+body.cs-shell .cs-itabs button{flex:1;min-width:0;height:30px;min-height:30px;padding:0 6px!important;background:transparent!important;color:var(--fg-2)!important;border-radius:var(--r-item)!important;transition:background-color var(--t-state) var(--ease),color var(--t-state) var(--ease)}
+body.cs-shell .cs-itabs button:hover:not(:disabled){color:var(--fg)!important;background:transparent!important}
+body.cs-shell .cs-itabs button[aria-selected="true"]{background:#333333!important;color:var(--fg)!important;box-shadow:inset 0 0 0 1px rgba(242,242,242,.10),0 1px 2px rgba(0,0,0,.4)!important}
+body.cs-shell .cs-itabs button:not(.cs-x),body.cs-shell .cs-itabs button:not(.cs-x):hover:not(:disabled),body.cs-shell [role=tablist] button:not(.cs-x),body.cs-shell [role=tablist] button:not(.cs-x):hover:not(:disabled){border-color:transparent!important}
+body.cs-shell button.thumb:not(.cs-x),body.cs-shell button.thumb:not(.cs-x):hover:not(:disabled){border-color:var(--border)!important}
+body.cs-shell .cs-ipane{flex:1;min-height:0;overflow-y:auto;padding:4px 14px 24px;display:none}
+body.cs-shell .cs-ipane.on{display:block;animation:cs-fade var(--t-state) var(--ease) both}
+@keyframes cs-fade{from{opacity:0}}
+body.cs-shell .cs-ipane .tool-panel{display:block!important}
+body.cs-shell .cs-ipane .edit-tools,body.cs-shell .cs-ipane .tool-panel .edit-tools{margin:0!important;padding:0!important;border:0!important;background:none!important;border-radius:0!important}
+body.cs-shell .cs-ipane .controls{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0!important}
+body.cs-shell .cs-ipane label{display:flex;align-items:center;gap:6px;margin:12px 0 5px!important}
+body.cs-shell .cs-ipane .grid2{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:4px 10px!important;margin-top:4px!important}
+body.cs-shell .cs-ipane .adjust-grid{grid-template-columns:minmax(0,1fr)!important;gap:2px!important}
+body.cs-shell .cs-ipane input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),body.cs-shell .cs-ipane select{width:100%!important;max-width:none!important}
+body.cs-shell .cs-ipane input[type=range]{width:100%}
+body.cs-shell .cs-ipane .cs-ph{display:flex;align-items:center;gap:6px;margin:14px 0 2px;font-size:13px;font-weight:500;color:var(--fg)}
+body.cs-shell .cs-ipane .cs-ph:first-child{margin-top:4px}
+body.cs-shell .cs-ipane .cs-ph .right{margin-left:auto;color:var(--fg-2);font-weight:400;font-size:12px}
+body.cs-shell .cs-ipane .cs-line{height:1px;background:var(--border);margin:14px 0 4px}
+
+/* 내보내기 칸: GIF·영상 하위 칸 나눔 + 위쪽 내보내기 단추 */
+body.cs-shell .panel>section,body.cs-shell .cs-ipane section[role=tabpanel]{border:0!important;background:none!important;padding:0!important;margin:0!important;border-radius:0!important}
+body.cs-shell .cs-ipane div[role=tablist]{display:flex!important;gap:2px!important;padding:3px!important;margin:6px 0 10px!important;border-radius:var(--r-control)!important;background:var(--muted)!important;position:static!important;border:0!important}
+body.cs-shell .cs-ipane div[role=tablist] button{flex:1;height:30px;min-height:30px;padding:0 6px!important;background:transparent!important;color:var(--fg-2)!important;border-radius:var(--r-item)!important}
+body.cs-shell .cs-ipane div[role=tablist] button[aria-selected="true"]{background:#333333!important;color:var(--fg)!important;box-shadow:inset 0 0 0 1px rgba(242,242,242,.10)!important}
+body.cs-shell .cs-ipane section[role=tabpanel] h3{display:none}
+body.cs-shell .cs-ipane section[role=tabpanel] div[style]{border:0!important;background:none!important;padding:0!important;margin:0!important;border-radius:0!important}
+body.cs-shell .cs-xbtns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;margin:2px 0 6px}
+body.cs-shell .cs-xbtns button{width:100%!important;margin:0!important;white-space:normal}
+body.cs-shell #gifOutputEstimate,body.cs-shell #videoOutputEstimate,body.cs-shell #gifFilenamePreview,body.cs-shell #videoFilenamePreview{margin:12px 0 0!important;padding:10px 12px!important;border:1px solid var(--border)!important;border-radius:var(--r-panel)!important;background:var(--page)!important}
+body.cs-shell #gifOutputEstimate b,body.cs-shell #videoOutputEstimate b,body.cs-shell #gifFilenamePreview b,body.cs-shell #videoFilenamePreview b{font-size:12px;color:var(--fg)}
+body.cs-shell .cs-ipane .hint{font-size:12px;line-height:1.5;margin:6px 0 0}
+body.cs-shell #resetGifOutput,body.cs-shell #resetVideoOutput{width:100%;margin-top:12px!important}
+
+/* 씬 목록 */
+body.cs-shell .scene-card{border:1px solid var(--border)!important;border-radius:var(--r-panel)!important;background:var(--page)!important;flex-wrap:wrap;gap:8px!important;padding:8px!important}
+body.cs-shell .scene-card.selected{border-color:var(--fg-2)!important;background:var(--muted)!important}
+body.cs-shell .scene-card.drop-target{outline:2px dashed var(--fg-2)!important}
+body.cs-shell .scene-name-tag{background:var(--muted)!important;color:var(--fg)!important;border-radius:var(--r-item)!important}
+body.cs-shell .scene-name-tag small{color:var(--fg-2)!important}
+body.cs-shell .scene-actions{display:flex;flex-wrap:wrap;gap:4px}
+body.cs-shell .scene-actions button{min-height:26px;padding:2px 8px!important;font-size:12px}
+body.cs-shell .source-thumb{border-radius:6px}
+body.cs-shell .history-item{border:1px solid var(--border)!important;border-radius:var(--r-panel)!important;background:var(--surface)!important}
+
+/* 단축키 접기 */
+body.cs-shell .shortcut-help{background:none!important;margin:16px 0 0!important;border-top:1px solid var(--border);padding-top:10px}
+body.cs-shell .shortcut-help summary{cursor:pointer;color:var(--fg-2);font-size:12px}
+body.cs-shell .shortcut-grid{grid-template-columns:minmax(0,1fr)!important;gap:4px!important;margin-top:8px;color:var(--fg-2);font-size:12px}
+
+/* 다른 칸(프로젝트·히스토리·편집기 설정) */
+body.cs-shell .main>.section:not(#editor) .edit-tools,body.cs-shell .settings-output,body.cs-shell #about>.edit-tools,body.cs-shell #about>.settings-output{border:1px solid var(--border)!important;background:var(--surface)!important;border-radius:var(--r-surface)!important;padding:16px 20px!important}
+body.cs-shell .main>.section:not(#editor) .controls{display:flex;flex-wrap:wrap;gap:6px}
+body.cs-shell #about #actualOutputStats{border:1px solid var(--border)!important;background:var(--page)!important;border-radius:var(--r-panel)!important}
+body.cs-shell .section>.top{margin-bottom:12px}
+
+/* 변환 진행 창(떠 있는 칸) · 진행 막대 · 변환 중 알림 */
+body.cs-shell .convert-dialog{background:rgba(0,0,0,.55)!important;backdrop-filter:none!important}
+body.cs-shell .convert-dialog-card{background:var(--raised)!important;border:1px solid var(--border)!important;border-radius:var(--r-surface)!important;box-shadow:var(--float)!important;padding:20px 22px!important}
+body.cs-shell .convert-dialog-card h2{font-size:15px}
+body.cs-shell .progress{background:var(--muted)!important;border-radius:9999px!important;overflow:hidden;height:6px!important}
+body.cs-shell .progress>div,body.cs-shell #progress{background:var(--fg)!important}
+body.cs-shell #exportSafetyNotice{background:var(--raised)!important;border:1px solid var(--border)!important;color:var(--fg)!important;border-radius:var(--r-panel)!important;box-shadow:var(--float)!important}
+
+/* CapStudio 추가 칸(capstudio-ext.js) */
+body.cs-shell .cs-i{border:1.5px solid var(--fg-3)!important;color:var(--fg-2)!important;width:15px;height:15px;font-size:10px;font-weight:500;transition:color var(--t-hover) var(--ease),border-color var(--t-hover) var(--ease)}
+body.cs-shell .cs-i:hover,body.cs-shell .cs-i:focus-visible{color:var(--fg)!important;border-color:var(--fg)!important}
+body.cs-shell .cs-tip{background:var(--raised)!important;border:1px solid var(--border)!important;color:var(--fg)!important;border-radius:var(--r-item)!important;box-shadow:var(--float)!important;font-size:12px;max-width:300px;transition:opacity var(--t-pop) var(--spring),transform var(--t-pop) var(--spring)!important}
+body.cs-shell .cs-box{border:0!important;padding:0!important;margin:0 0 4px!important}
+body.cs-shell .cs-state{color:var(--fg-2)!important}
+body.cs-shell .cs-bar{background:var(--muted)!important;border-radius:9999px!important}
+body.cs-shell .cs-bar>i{background:var(--fg)!important}
+body.cs-shell #csCrop .cs-crop-box{border-color:#fff!important}
+body.cs-shell #csCrop .cs-crop-size{background:var(--raised)!important;color:var(--fg)!important;border:1px solid var(--border)}
+body.cs-shell #csCropRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+body.cs-shell #csCropRatio{width:auto!important;max-width:110px!important}
+
+@media (prefers-reduced-motion:reduce){
+  body.cs-shell *,body.cs-shell *::before,body.cs-shell *::after{transition-duration:.01ms!important;animation:none!important}
+  body.cs-shell button:active:not(:disabled){transform:none}
+}
+
+/* 하위 탭 묶음(GIF·영상 출력, 히스토리 종류): 칸 나눔 모양. 고른 칸은 cs-on(editor-layout.js가 원본 primary를 옮김) */
+body.cs-shell .tool-tabs{display:none!important}
+body.cs-shell [role=tablist]:not(.cs-itabs):not(.tool-tabs){display:inline-flex!important;gap:2px!important;padding:3px!important;border-radius:var(--r-control)!important;background:var(--muted)!important;border:0!important;position:static!important;box-shadow:none!important}
+body.cs-shell .cs-ipane [role=tablist]:not(.cs-itabs){display:flex!important}
+body.cs-shell [role=tablist]:not(.cs-itabs) button{flex:1;height:30px;min-height:30px;padding:0 10px!important;background:transparent!important;color:var(--fg-2)!important;border-radius:var(--r-item)!important}
+body.cs-shell [role=tablist]:not(.cs-itabs) button:hover:not(:disabled){background:transparent!important;color:var(--fg)!important}
+body.cs-shell [role=tablist]:not(.cs-itabs) button.cs-on,body.cs-shell [role=tablist]:not(.cs-itabs) button.cs-on:hover:not(:disabled){background:#333333!important;color:var(--fg)!important;box-shadow:inset 0 0 0 1px rgba(242,242,242,.10)!important}
+body.cs-shell .cs-tip.on{opacity:1;transform:none}
+
+/* 씬 카드(좁은 인스펙터): 이름표·썸네일 한 줄, 아래에 파일 정보와 단추 줄 */
+body.cs-shell .cs-ipane .scene-card{display:grid!important;grid-template-columns:minmax(0,1fr) 96px;grid-template-areas:"tag img" "det det";align-items:center;margin:8px 0!important}
+body.cs-shell .cs-ipane .scene-name-tag{grid-area:tag;flex:none!important;font-weight:500!important}
+body.cs-shell .cs-ipane .scene-card>img,body.cs-shell .cs-ipane .scene-card>.source-thumb{grid-area:img;width:96px;height:54px;background:var(--muted)!important}
+body.cs-shell .cs-ipane .scene-details{grid-area:det;color:var(--fg-2);font-size:12px}
+body.cs-shell .cs-ipane .scene-actions{flex-direction:row!important;margin-top:6px}
+/* 선택 칸을 품은 이름표: 이름 위, 칸 아래 */
+body.cs-shell .cs-ipane label:has(> select),body.cs-shell .cs-ipane label:has(> input[type=text]),body.cs-shell .cs-ipane label:has(> input[type=number]){flex-direction:column;align-items:stretch;gap:5px}
+#csLayoutTip{white-space:pre-line}
+
+/* ---------- 타임라인 눈금자·격자·관통 플레이헤드·구간 음영(항목 466) + 썸네일 위 트림 손잡이(항목 471) ----------
+   눈금자·썸네일·손잡이가 같은 좌표(좌우 --tl-pad 안쪽)를 쓴다. 원본 재생 막대(#seek)·구간 막대(.timeline-ranges)는 숨김(id·이벤트 그대로).
+   선·음영 칸(#csTlOverlay)과 트림 칸(#csTrim)은 누르기를 통과시키고 트림 양 끝 손잡이(폭 14px)만 누르기를 받는다 */
+body.cs-shell .cs-tlane{position:relative}
+body.cs-shell .cs-ruler{position:relative;height:24px;margin:0 var(--tl-pad);cursor:pointer;user-select:none;touch-action:none}
+/* 눈금자 누르기 영역은 양 끝 여백까지(00:00 왼쪽·끝 시각 오른쪽을 눌러도 잡힘) */
+body.cs-shell .cs-ruler::before{content:'';position:absolute;top:0;bottom:0;left:calc(-1 * var(--tl-pad));right:calc(-1 * var(--tl-pad))}
+body.cs-shell .cs-ruler::after{content:'';position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--border)}
+body.cs-shell .cs-tick{position:absolute;bottom:0;width:1px;height:3px;background:rgba(242,242,242,.24);pointer-events:none}
+body.cs-shell .cs-tick.mj{height:7px;background:rgba(242,242,242,.55)}
+body.cs-shell .cs-tlab{position:absolute;top:2px;padding-left:9px;font-size:10px;line-height:11px;color:var(--fg-3);font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
+body.cs-shell .cs-tlane #thumbStrip{margin:4px var(--tl-pad) 0!important}
+body.cs-shell .cs-tlane #seek,body.cs-shell .cs-tlane .timeline-ranges{display:none!important}
+body.cs-shell .cs-tlov{position:absolute;left:var(--tl-pad);right:var(--tl-pad);top:0;bottom:0;pointer-events:none;z-index:3;display:none}
+body.cs-shell .cs-tlane.cs-on .cs-tlov{display:block}
+body.cs-shell .cs-tlgrid{position:absolute;left:0;right:0;top:24px;bottom:0}
+body.cs-shell .cs-gl{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,255,255,.08)}
+body.cs-shell .cs-shade{position:absolute;top:var(--st,22px);height:var(--sh,52px);background:rgba(8,8,8,.72)}
+body.cs-shell #csShadeL{left:0;border-radius:6px 0 0 6px}
+body.cs-shell #csShadeR{right:0;border-radius:0 6px 6px 0}
+body.cs-shell .cs-cutshade{position:absolute;top:var(--st,22px);height:var(--sh,52px);display:none;background:rgba(242,113,108,.26);box-shadow:inset 1.5px 0 0 rgba(242,113,108,.85),inset -1.5px 0 0 rgba(242,113,108,.85)}
+body.cs-shell .cs-cutshade.on{display:block}
+body.cs-shell .cs-hover{position:absolute;top:0;bottom:0;width:1px;background:rgba(242,242,242,.38);display:none}
+body.cs-shell .cs-hover.on{display:block}
+body.cs-shell .cs-playhead{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#ffffff;box-shadow:0 0 0 1px rgba(0,0,0,.55)}
+body.cs-shell .cs-playhead::before{content:'';position:absolute;top:0;left:-6px;width:14px;height:13px;background:#ffffff;clip-path:polygon(0 0,100% 0,100% 58%,50% 100%,0 58%);transform-origin:50% 0;transition:transform var(--t-row) var(--ease)}
+body.cs-shell .cs-playhead.cs-hot::before{transform:scale(1.15)}
+/* 플레이헤드 잡기 영역: 머리·세로선 전체에 폭 22px 투명 칸. 트림 손잡이(z 4)보다 아래, 선·음영 칸(z 3)보다 위 */
+body.cs-shell .cs-grabl{position:absolute;left:var(--tl-pad);right:var(--tl-pad);top:0;bottom:0;pointer-events:none;z-index:3;display:none}
+body.cs-shell .cs-tlane.cs-on .cs-grabl{display:block}
+body.cs-shell .cs-grab{position:absolute;top:0;bottom:0;width:22px;margin-left:-11px;pointer-events:auto;cursor:grab;touch-action:none;border-radius:4px;transition:background-color var(--t-hover) var(--ease)}
+body.cs-shell .cs-grab:hover{background:rgba(255,255,255,.06)}
+body.cs-shell .cs-grab.cs-drag{cursor:grabbing;background:rgba(255,255,255,.08)}
+body.cs-shell .cs-tlane.cs-lock .cs-grab{cursor:default;background:none}
+/* 트림: 선택 구간 위아래 흰 테두리 + 양 끝 흰 손잡이([ … ]). 잠겼을 때(변환·전체 씬 미리보기 중)는 회색 */
+body.cs-shell .cs-trim{position:absolute;left:var(--tl-pad);right:var(--tl-pad);top:var(--st,22px);height:var(--sh,52px);pointer-events:none;z-index:4;display:none}
+body.cs-shell .cs-tlane.cs-on .cs-trim{display:block}
+body.cs-shell .cs-trim-frame{position:absolute;top:0;bottom:0;box-sizing:border-box;border-top:2.5px solid #f4f4f5;border-bottom:2.5px solid #f4f4f5;pointer-events:none}
+body.cs-shell .cs-trim-h{position:absolute;top:-1px;bottom:-1px;width:14px;background:#f4f4f5;pointer-events:auto;cursor:ew-resize;touch-action:none;display:flex;align-items:center;justify-content:center;transition:background-color var(--t-hover) var(--ease)}
+body.cs-shell .cs-trim-h.cs-s{left:-1px;border-radius:6px 0 0 6px}
+body.cs-shell .cs-trim-h.cs-e{right:-1px;border-radius:0 6px 6px 0}
+body.cs-shell .cs-trim-h::after{content:'';width:2px;height:16px;border-radius:1px;background:#181818}
+body.cs-shell .cs-trim-h:hover,body.cs-shell .cs-trim-h.cs-drag{background:#ffffff}
+body.cs-shell .cs-trim.cs-lock .cs-trim-frame{border-color:#6b6b6b}
+body.cs-shell .cs-trim.cs-lock .cs-trim-h{background:#6b6b6b;cursor:default}
+/* 짧은 구간(손잡이 두 개 폭 미만): 손잡이를 구간 바깥으로 내보내 겹치지 않게 함 */
+body.cs-shell .cs-trim.cs-tight .cs-trim-h.cs-s{left:-14px}
+body.cs-shell .cs-trim.cs-tight .cs-trim-h.cs-e{right:-14px}
+body.cs-shell .cs-ttip{position:absolute;top:auto;bottom:calc(100% + 6px);left:0;z-index:40;display:none;padding:0 6px;border-radius:var(--r-badge);background:var(--p-bg);color:var(--p-fg);font-size:11px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none;box-shadow:0 2px 6px rgba(0,0,0,.45)}
+body.cs-shell .cs-ttip.on{display:block}
+
+/* hidden 속성은 이 파일의 display 규칙보다 우선한다(옮기고 숨긴 원본 요소·서랍·입력 칸) */
+body.cs-shell [hidden]:not(#cs-n1):not(#cs-n2){display:none!important}

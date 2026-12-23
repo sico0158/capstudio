@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MP4 오디오 합성</title>
+<!-- CUI (MIT) Copyright (c) 2026 The CUI authors — 색·크기·시간은 cui.css 변수만 쓴다. 원본 GIF Studio 화면의 요소 id와 mux.js는 그대로 둔다 -->
+<link rel="stylesheet" href="cui.css">
+<link rel="stylesheet" href="fonts/pretendard.css">
+<script src="common.js"></script>
+<style>
+html{scrollbar-gutter:stable}
+main{padding:8px 24px 32px}
+.top{display:flex;align-items:center;gap:6px;height:44px}
+.top h1{font-size:16px}
+.sec{margin:0 -12px;padding:14px 12px 16px;border-top:1px solid var(--border)}
+.sec-h{display:flex;align-items:center;gap:6px;min-height:var(--h-sm);margin-bottom:6px}
+.sec-h h2{font-size:14px}
+.row{display:grid;grid-template-columns:168px minmax(0,1fr);align-items:center;column-gap:12px;min-height:44px;padding:4px 0}
+.row .k{display:flex;align-items:center;min-width:0;color:var(--fg-2)}
+.row .v{min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.path{font-size:12px;color:var(--fg-2);overflow-wrap:anywhere}
+.st{color:var(--fg-2)}
+.field.n{width:96px;font-variant-numeric:tabular-nums}
+select.field{padding-right:8px}
+select.field option{background:var(--raised);color:var(--fg)}
+.actions{display:flex;align-items:center;gap:8px;padding-top:10px}
+pre{margin:0;padding:12px;border:1px solid var(--border);border-radius:var(--r-panel);background:var(--surface);color:var(--fg-2);font-size:12px;line-height:1.5;max-height:200px;overflow:auto;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main>
+  <header class="top"><h1>MP4 오디오 합성</h1><span class="info" data-tip="소리 없이 내보낸 MP4에 원본 영상·오디오 파일의 소리를 합침. 편집기의 영상 출력은 바뀌지 않음"></span></header>
+
+  <section class="sec">
+    <div class="sec-h"><h2>FFmpeg</h2></div>
+    <div class="row"><div class="k">연결 상태</div><div class="v"><strong class="st" id="status">미확인</strong><button type="button" class="btn sm" id="probe">연결 검사</button></div></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><h2>파일</h2></div>
+    <div class="row"><div class="k">무음 MP4</div><div class="v"><button type="button" class="btn sm" id="videoBtn">선택</button><span class="path" id="video">선택 안 됨</span></div></div>
+    <div class="row"><div class="k">오디오 원본</div><div class="v"><button type="button" class="btn sm" id="audioBtn">선택</button><span class="path" id="audio">선택 안 됨</span></div></div>
+    <div class="row"><div class="k">저장 위치</div><div class="v"><button type="button" class="btn sm" id="saveBtn">선택</button><span class="path" id="output">선택 안 됨</span></div></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><h2>맞춤</h2></div>
+    <div class="row"><div class="k"><label for="offset">오디오 시작 위치(초)</label><span class="info" data-tip="원본 오디오에서 몇 초부터 쓸지. 편집 구간의 시작 시각을 입력"></span></div><div class="v"><input class="field sm n" type="number" id="offset" value="0" min="0" step="0.01"></div></div>
+    <div class="row"><div class="k"><label for="speed">영상 배속</label><span class="info" data-tip="편집기에서 MP4를 내보낼 때 쓴 재생 속도와 같게 선택"></span></div><div class="v"><select class="field sm" id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1× 원본</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option></select></div></div>
+    <div class="actions"><button type="button" class="btn primary" id="run" disabled>합성 시작</button><button type="button" class="btn" id="show" hidden>결과 폴더 열기</button></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><h2>작업 기록</h2></div>
+    <pre id="log">대기 중</pre>
+  </section>
+</main>
+<script src="bridge-adapter.js"></script><script src="mux.js"></script>
+</body>
+</html>

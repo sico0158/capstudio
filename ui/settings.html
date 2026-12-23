@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CapStudio 설정</title>
+<!-- CUI (MIT) Copyright (c) 2026 The CUI authors — 색·크기·시간은 cui.css 변수만 쓴다 -->
+<link rel="stylesheet" href="cui.css">
+<link rel="stylesheet" href="update.css">
+<link rel="stylesheet" href="fonts/pretendard.css">
+<script src="bridge-adapter.js"></script>
+<script src="common.js"></script>
+<script src="update.js"></script>
+<style>
+/* 설정·준비 상태 점검: 구역은 제목 + 가는 선으로만 나눈다(카드 없음) */
+html{scrollbar-gutter:stable}
+main{padding:8px 24px 40px}
+.top{display:flex;align-items:center;height:44px}
+.top h1{font-size:16px}
+.top .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.sec{margin:0 -12px;padding:14px 12px 18px;border-top:1px solid var(--border);border-radius:0 0 var(--r-item) var(--r-item);scroll-margin-top:8px}
+.sec.flash{animation:flash calc(var(--t-open) * 2) var(--ease)}
+.sec-h{display:flex;align-items:center;gap:6px;min-height:var(--h-sm);margin-bottom:6px}
+.sec-h h2{font-size:14px}
+.sec-h .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+
+/* 줄: 이름 | 값 | 버튼. 버튼 자리는 오른쪽에 고정이라 값 길이가 바뀌어도 움직이지 않는다 */
+.row{display:grid;grid-template-columns:176px minmax(0,1fr) auto;align-items:center;column-gap:12px;min-height:44px;padding:4px 0}
+.row .k{display:flex;align-items:center;min-width:0}
+.row .v{min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.row .act{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.row .err{grid-column:2 / -1;padding-bottom:4px;color:var(--warn);font-size:12px;animation:fade var(--t-state) var(--ease) both}
+.path{font-size:12px;overflow-wrap:anywhere}
+.path.dim{color:var(--fg-3)}
+.dflt{font-size:12px;color:var(--fg-2);white-space:nowrap}
+.st{transition:color var(--t-state) var(--ease)}
+.st.ok{color:var(--ok)}
+.st.warn{color:var(--warn)}
+.field.n{width:84px;font-variant-numeric:tabular-nums}
+.times{color:var(--fg-2)}
+.field.hk{width:220px;text-align:left;cursor:pointer;font-variant-numeric:tabular-nums;transition:border-color var(--t-hover) var(--ease),color var(--t-state) var(--ease),transform var(--t-row) var(--spring)}
+.field.hk:active{transform:scale(.98)}
+.field.hk.unset{color:var(--fg-3)}
+.field.hk.cap{border-color:var(--fg);color:var(--fg-2)}
+
+/* 준비 상태 표: 글 시작이 아래 줄들과 맞게 양옆으로 12px 내어 둔다 */
+.ready{margin:0 -12px;width:calc(100% + 24px)}
+.ready td{height:51px;vertical-align:middle}
+.ready th:first-child,.ready td:first-child{width:188px}
+.ready td:last-child{width:1%;text-align:right;white-space:nowrap}
+.prog{padding:10px 0 2px;animation:fade var(--t-state) var(--ease) both}
+.prog-top{display:flex;align-items:center;gap:12px;min-height:var(--h-sm);margin-bottom:6px}
+.prog-top .num{color:var(--fg-2)}
+.prog-top .btn{margin-left:auto}
+.bar{height:6px;border-radius:9999px;background:var(--muted);overflow:hidden}
+.bar i{display:block;width:0;height:100%;border-radius:9999px;background:var(--primary);transition:width var(--t-state) var(--ease)}
+
+/* 일하는 중인 버튼: 폭을 지키고 글 자리에 고리 */
+.btn.busy{position:relative;color:transparent}
+.btn.busy .spin{position:absolute;inset:0;margin:auto}
+.btn.primary.busy:not(:disabled) .spin{border-color:color-mix(in oklab,var(--primary-fg) 25%,transparent);border-top-color:var(--primary-fg)}
+.fade{animation:fade var(--t-state) var(--ease) both}
+@keyframes fade{from{opacity:0}}
+@keyframes flash{from{background:var(--active)}}
+@media (prefers-reduced-motion:reduce){.sec.flash,.row .err,.prog,.fade{animation:none}.field.hk:active{transform:none}}
+</style>
+</head>
+<body>
+<main>
+  <header class="top"><h1>설정</h1><div class="right"><button type="button" class="btn sm" id="openEditor">영상·GIF 편집기 열기</button><button type="button" class="btn sm" id="openLauncher">실행 창 열기</button></div></header>
+
+  <section class="sec" id="sec-ready">
+    <div class="sec-h"><h2>준비 상태</h2><div class="right"><button type="button" class="btn sm" id="recheck">다시 점검</button></div></div>
+    <table class="ready">
+      <thead><tr><th>항목</th><th>상태</th><th aria-label="동작"></th></tr></thead>
+      <tbody id="readyRows"></tbody>
+    </table>
+    <div class="prog" id="ffProg" hidden>
+      <div class="prog-top"><span id="ffLabel"></span><span class="num" id="ffPct"></span><button type="button" class="btn sm" id="ffCancel">취소</button></div>
+      <div class="bar" id="ffBarBox" role="progressbar" aria-labelledby="ffLabel" aria-valuemin="0" aria-valuemax="100"><i id="ffBar"></i></div>
+    </div>
+  </section>
+
+  <section class="sec" id="sec-hotkeys">
+    <div class="sec-h"><h2>단축키</h2><span class="info" data-tip="칸을 누른 뒤 Ctrl·Alt·Shift·Win 중 하나 이상과 키 하나를 함께 누름. Esc로 취소"></span></div>
+    <div id="hkRows"></div>
+  </section>
+
+  <section class="sec" id="sec-options">
+    <div class="sec-h"><h2>캡처·녹화</h2></div>
+    <div class="row">
+      <div class="k"><span id="lblAfterCapture">캡처 뒤 동작</span><span class="info" data-tip="캡처가 끝난 뒤 자동으로 실행할 동작"></span></div>
+      <div class="v"><div class="seg wrapable" data-key="afterCapture" role="group" aria-labelledby="lblAfterCapture">
+        <button type="button" data-val="popup" aria-pressed="false">복사 후 알림</button>
+        <button type="button" data-val="annotate" aria-pressed="false">편집 창 열기</button>
+        <button type="button" data-val="save" aria-pressed="false">바로 저장</button>
+      </div></div>
+    </div>
+    <div class="row">
+      <div class="k"><span id="lblAfterRecord">녹화 뒤 동작</span><span class="info" data-tip="녹화가 끝난 뒤 자동으로 실행할 동작"></span></div>
+      <div class="v"><div class="seg wrapable" data-key="afterRecord" role="group" aria-labelledby="lblAfterRecord">
+        <button type="button" data-val="editor" aria-pressed="false">영상·GIF 편집기 열기</button>
+        <button type="button" data-val="save" aria-pressed="false">바로 저장</button>
+      </div></div>
+    </div>
+    <div class="row">
+      <div class="k"><label for="gifFps">GIF FPS</label></div>
+      <div class="v"><input class="field sm n" type="number" id="gifFps" data-key="gifFps" min="5" max="30" step="1" inputmode="numeric"></div>
+    </div>
+    <div class="row">
+      <div class="k"><label for="mp4Fps">MP4 FPS</label></div>
+      <div class="v"><input class="field sm n" type="number" id="mp4Fps" data-key="mp4Fps" min="10" max="60" step="1" inputmode="numeric"></div>
+    </div>
+    <div class="row">
+      <div class="k"><label for="recordAudio">시스템 소리 녹음</label><span class="info" data-tip="PC에서 나는 소리를 함께 녹음. MP4 녹화에만 적용"></span></div>
+      <div class="v"><span class="check"><input type="checkbox" id="recordAudio" data-key="recordAudio"></span></div>
+    </div>
+    <div class="row">
+      <div class="k"><label for="recordCursor">마우스 커서 포함</label></div>
+      <div class="v"><span class="check"><input type="checkbox" id="recordCursor" data-key="recordCursor"></span></div>
+    </div>
+    <div class="row">
+      <div class="k"><span>고정 크기</span><span class="info" data-tip="고정 크기 캡처에 쓰는 가로×세로(픽셀)"></span></div>
+      <div class="v">
+        <input class="field sm n" type="number" id="fixedW" data-key="fixedW" min="16" max="8192" step="1" inputmode="numeric" aria-label="고정 크기 가로">
+        <span class="times" aria-hidden="true">×</span>
+        <input class="field sm n" type="number" id="fixedH" data-key="fixedH" min="16" max="8192" step="1" inputmode="numeric" aria-label="고정 크기 세로">
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="sec-folders">
+    <div class="sec-h"><h2>저장 폴더</h2><span class="info" data-tip="폴더를 지정하지 않으면 기본 위치에 저장"></span></div>
+    <div id="folderRows"></div>
+  </section>
+
+  <section class="sec" id="sec-ffmpeg">
+    <div class="sec-h"><h2>FFmpeg</h2><span class="info" data-tip="GIF·MP4 변환에 쓰는 프로그램"></span></div>
+    <div class="row">
+      <div class="k">위치</div>
+      <div class="v"><span class="st" id="ffWhere"></span><span class="path mono" id="ffPath"></span></div>
+      <div class="act"><button type="button" class="btn sm" id="ffPick">직접 지정</button><span class="info" data-tip="이미 설치된 ffmpeg.exe 파일을 선택"></span></div>
+    </div>
+    <div class="row">
+      <div class="k">버전</div>
+      <div class="v"><span class="num" id="ffVer"></span></div>
+    </div>
+  </section>
+
+  <section class="sec" id="sec-program">
+    <div class="sec-h"><h2>프로그램</h2></div>
+    <div class="row">
+      <div class="k">버전</div>
+      <div class="v"><span class="num" id="appVer"></span><span class="st" id="updState"></span></div>
+      <div class="act"><button type="button" class="btn sm primary" id="updGo" hidden></button><button type="button" class="btn sm" id="updCheck">업데이트 확인</button></div>
+    </div>
+    <div class="row">
+      <div class="k"><label for="updAuto">업데이트 자동 확인</label><span class="info" data-tip="GitHub에 새 버전이 있는지만 확인합니다. 다운로드와 다시 시작은 버튼을 눌렀을 때만 합니다."></span></div>
+      <div class="v"><span class="check"><input type="checkbox" id="updAuto"></span></div>
+    </div>
+    <div class="row">
+      <div class="k"><label for="updProxy">프록시</label><span class="info" data-tip="회사망처럼 프록시가 필요한 곳의 주소:포트. 비우면 환경 변수와 Windows 설정을 사용합니다."></span></div>
+      <div class="v"><input type="text" class="field sm mono proxy" id="updProxy" placeholder="자동" spellcheck="false" maxlength="200"></div>
+      <div class="err" id="updProxyErr" hidden></div>
+    </div>
+    <div class="row">
+      <div class="k"><span>파일로 업데이트</span><span class="info" data-tip="인터넷이 막힌 PC용. 다른 PC에서 받은 zip 파일과 같은 이름의 .sha256 파일을 한 폴더에 두고 zip을 선택합니다."></span></div>
+      <div class="v"></div>
+      <div class="act"><button type="button" class="btn sm" id="updFile">파일 선택</button></div>
+    </div>
+    <div class="row">
+      <div class="k"><label for="autoStart">Windows 시작 시 실행</label></div>
+      <div class="v"><span class="check"><input type="checkbox" id="autoStart"></span></div>
+    </div>
+    <div class="row">
+      <div class="k"><span>데이터 폴더</span><span class="info" data-tip="설정과 기록이 저장되는 폴더"></span></div>
+      <div class="v"><span class="path mono" id="dataDir"></span></div>
+      <div class="act"><button type="button" class="btn sm" id="dataOpen">폴더 열기</button></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  let cs = window.capStudio;
+  if (!window.capStudio) {
+    // 개발 확인용 대역: 브라우저에서 파일을 직접 열었을 때만 쓴다
+    const base = 'C:\\Users\\user\\';
+    const NAMES = { region: '영역 캡처', window: '창 캡처', gif: 'GIF 녹화', mp4: 'MP4 녹화', full: '전체 화면 캡처', last: '직전 영역 캡처' };
+    const DEFAULTS = { gif: base + 'Pictures\\CapStudio\\GIF', video: base + 'Videos\\CapStudio', capture: base + 'Pictures\\CapStudio' };
+    const st = {
+      version: '0.2.0',
+      settings: { afterCapture: 'popup', afterRecord: 'editor', gifFps: 15, mp4Fps: 30, recordAudio: false, recordCursor: true, fixedW: 1280, fixedH: 720, ffmpegPath: '' },
+      hotkeys: { region: 'Ctrl+Shift+1', window: 'Ctrl+Shift+2', gif: 'Ctrl+Shift+3', mp4: 'Ctrl+Shift+4', full: 'Ctrl+Shift+5', last: '' },
+      folders: { gif: '', video: '', capture: '' },
+      autoStart: false, ff: false, ffWhere: '앱 전용 폴더', timer: 0, cancel: null,
+    };
+    const listeners = {};
+    const emit = (t, m) => (listeners[t] || []).forEach(cb => cb(Object.assign({ t }, m)));
+    const taken = v => v === 'Ctrl+Shift+3'; // 다른 프로그램과 충돌하는 조합 흉내
+    const hotkeyList = () => Object.keys(NAMES).map(id => {
+      const value = st.hotkeys[id] || '';
+      return { id, name: NAMES[id], value, ok: !taken(value), error: taken(value) ? '다른 프로그램이 사용 중인 단축키입니다.' : '' };
+    });
+    const settingsJson = () => ({
+      version: st.version, settings: Object.assign({}, st.settings), hotkeys: hotkeyList(),
+      folders: Object.fromEntries(Object.keys(DEFAULTS).map(k => [k, { path: st.folders[k], effective: st.folders[k] || DEFAULTS[k] }])),
+      autoStart: st.autoStart, dataDir: base + 'AppData\\Local\\CapStudio', busy: false,
+    });
+    const readiness = () => {
+      const bad = hotkeyList().filter(h => !h.ok).length;
+      return {
+        items: [
+          { id: 'webview2', name: 'WebView2 런타임', state: '159.0.4402.55', ok: true, action: null },
+          { id: 'ffmpeg', name: 'FFmpeg', state: st.ff ? '9.0.2' : '설치 안 됨', ok: st.ff, action: st.ff ? null : 'install' },
+          { id: 'folders', name: '저장 폴더', state: '쓰기 가능', ok: true, action: null },
+          { id: 'hotkeys', name: '단축키', state: bad ? bad + '개 충돌' : '6개 등록', ok: !bad, action: bad ? 'hotkeys' : null },
+        ],
+        ffmpeg: { version: st.ff ? '9.0.2' : '', where: st.ff ? st.ffWhere : '없음', path: st.ff ? base + 'AppData\\Local\\CapStudio\\ffmpeg\\ffmpeg.exe' : '', downloadVersion: '9.0.2', downloadMb: 109 },
+      };
+    };
+    cs = {
+      on: (t, cb) => { (listeners[t] = listeners[t] || []).push(cb); return () => {}; },
+      getSettings: async () => settingsJson(),
+      saveSettings: async o => { Object.assign(st.settings, o && o.settings); Object.assign(st.hotkeys, o && o.hotkeys); return settingsJson(); },
+      setAutoStart: async on => { st.autoStart = !!on; return settingsJson(); },
+      checkReadiness: async () => readiness(),
+      installFfmpeg: () => new Promise((resolve, reject) => {
+        let p = 0;
+        st.timer = setInterval(() => {
+          p = Math.min(1, p + 0.04);
+          emit('ffmpegInstall', { label: p < 0.9 ? '다운로드 중' : '압축 해제 중', p });
+          if (p >= 1) { clearInterval(st.timer); st.cancel = null; st.ff = true; st.ffWhere = '앱 전용 폴더'; resolve(readiness()); }
+        }, 120);
+        st.cancel = () => { clearInterval(st.timer); st.cancel = null; const e = new Error('취소했습니다.'); e.cancelled = true; reject(e); };
+      }),
+      cancelJob: async () => { if (st.cancel) st.cancel(); return true; },
+      pickFfmpeg: async () => { st.ff = true; st.ffWhere = '설정 경로'; return readiness(); },
+      pickFolder: async kind => { st.folders[kind] = 'D:\\CapStudio\\' + kind; return true; },
+      clearFolder: async kind => { st.folders[kind] = ''; return true; },
+      update: async a => {
+        const u = st.upd = st.upd || { supported: true, online: true, current: '0.2.0', auto: true, proxy: '', status: '', message: '', checkedAt: null, latest: null, hasNew: false, size: 0, phase: 'idle', got: 0, total: 0, staged: null, error: '', busy: null, banner: false, result: null };
+        if (a.act === 'check') Object.assign(u, { status: 'ok', checkedAt: new Date().toISOString(), latest: '0.3.0', hasNew: true, size: 75e6, total: 75e6 });
+        if (a.act === 'download') { u.phase = 'downloading'; u.got = 0; }
+        if (a.act === 'cancel') u.phase = 'idle';
+        if (a.act === 'settings') { if (a.auto != null) u.auto = a.auto; if (a.proxy != null) u.proxy = a.proxy; }
+        if (u.phase === 'downloading' && (u.got += 4e6) >= u.total) { u.phase = 'ready'; u.staged = u.latest; }
+        return Object.assign({}, u);
+      },
+      showInFolder: async () => true,
+    };
+  }
+
+  const $ = s => document.querySelector(s);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const fail = e => csUi.toast((e && e.message) || String(e), 'bad');
+  const reduced = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  let S = null;        // getSettings 모양
+  let R = null;        // checkReadiness 모양
+  let drawn = false;   // 첫 그리기 뒤부터 높이 전환을 넣는다
+  let installing = false;
+
+  // 구역 높이가 바뀌면 옛 높이에서 새 높이로 잇는다(늘 때 --t-open, 줄 때 70%)
+  function resize(sec, fn) {
+    if (!drawn || reduced() || !sec.animate) { fn(); return; }
+    const h0 = sec.offsetHeight;
+    fn();
+    const h1 = sec.offsetHeight;
+    if (Math.abs(h1 - h0) < 1) return;
+    const open = parseFloat(cssVar('--t-open')) || 320;
+    sec.style.overflow = 'clip';
+    const a = sec.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], { duration: h1 > h0 ? open : open * 0.7, easing: cssVar('--spring') || 'ease-out' });
+    a.onfinish = a.oncancel = () => { sec.style.overflow = ''; };
+  }
+  // 일하는 동안 버튼을 잠그고 고리를 돌린다. 실패는 알림 띠로
+  async function busy(btn, fn) {
+    if (btn.disabled) return;
+    btn.style.width = btn.offsetWidth + 'px';
+    btn.disabled = true; btn.classList.add('busy');
+    const sp = el('span', 'spin'); btn.append(sp);
+    try { await fn(); } catch (e) { fail(e); }
+    finally { sp.remove(); btn.classList.remove('busy'); btn.disabled = false; btn.style.width = ''; }
+  }
+  function goTo(id) {
+    const sec = document.getElementById(id); if (!sec) return;
+    sec.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
+    sec.classList.remove('flash'); void sec.offsetWidth; sec.classList.add('flash');
+  }
+
+  // ================= 1. 준비 상태 =================
+  const secReady = $('#sec-ready');
+  function paintReady() {
+    const tb = $('#readyRows'); tb.textContent = '';
+    const ff = (R && R.ffmpeg) || {};
+    let primaryUsed = false;
+    ((R && R.items) || []).forEach(it => {
+      const tr = el('tr');
+      const name = el('td', '', it.name || it.id);
+      if (it.action === 'install') name.append(csUi.info('앱 전용 폴더에만 다운로드하고 PC 전체에는 설치하지 않음(약 ' + Math.round((ff.downloadMb || 110) / 10) * 10 + 'MB)'));
+      const state = el('td'); state.append(el('span', 'st ' + (it.ok ? 'ok' : 'warn'), it.state || ''));
+      const act = el('td');
+      if (it.action === 'install') {
+        const b = el('button', 'btn sm', '설치'); b.type = 'button'; b.id = 'ffInstall';
+        if (!primaryUsed) { b.classList.add('primary'); primaryUsed = true; }
+        b.disabled = installing;
+        b.addEventListener('click', install);
+        act.append(b);
+      } else if (it.action === 'folders' || it.action === 'hotkeys') {
+        const b = el('button', 'btn sm', '설정'); b.type = 'button';
+        b.addEventListener('click', () => goTo(it.action === 'folders' ? 'sec-folders' : 'sec-hotkeys'));
+        act.append(b);
+      }
+      tr.append(name, state, act); tb.append(tr);
+    });
+  }
+  function setProg(label, p) {
+    const has = typeof p === 'number' && isFinite(p);
+    const pct = has ? Math.round(Math.max(0, Math.min(1, p)) * 100) : null;
+    $('#ffLabel').textContent = label || '';
+    $('#ffPct').textContent = has ? pct + '%' : '';
+    if (has) { $('#ffBar').style.width = pct + '%'; $('#ffBarBox').setAttribute('aria-valuenow', String(pct)); }
+  }
+  async function install() {
+    if (installing) return;
+    installing = true;
+    resize(secReady, () => {
+      $('#ffBar').style.width = '0%'; setProg('준비 중', null);
+      $('#ffCancel').disabled = false; $('#ffProg').hidden = false;
+      paintReady();
+    });
+    let next = null, error = null;
+    try { next = await cs.installFfmpeg(); } catch (e) { error = e; }
+    installing = false;
+    if (next) R = next;
+    resize(secReady, () => { $('#ffProg').hidden = true; paintReady(); });
+    resize($('#sec-ffmpeg'), paintFfmpeg);
+    if (error && !error.cancelled) fail(error);
+  }
+  if (cs.on) cs.on('ffmpegInstall', m => { if (installing) setProg(m.label, m.p); });
+  $('#ffCancel').addEventListener('click', e => {
+    e.currentTarget.disabled = true;
+    Promise.resolve(cs.cancelJob('ffmpeg-install')).catch(fail);
+  });
+  async function recheck() {
+    R = await cs.checkReadiness();
+    resize(secReady, paintReady);
+    resize($('#sec-ffmpeg'), paintFfmpeg);
+  }
+  $('#recheck').addEventListener('click', e => busy(e.currentTarget, recheck));
+  $('#openEditor').addEventListener('click', () => cs.openWindow('editor'));
+  $('#openLauncher').addEventListener('click', () => cs.openWindow('launcher'));
+
+  // ================= 2. 단축키 =================
+  const secHot = $('#sec-hotkeys');
+  const HK_IDS = ['region', 'window', 'gif', 'mp4', 'full', 'last'];
+  const HK_NAMES = { region: '영역 캡처', window: '창 캡처', gif: 'GIF 녹화', mp4: 'MP4 녹화', full: '전체 화면 캡처', last: '직전 영역 캡처' };
+  const hkRows = new Map();
+  let cap = null;          // 지금 키 입력을 기다리는 줄 id
+  let swallowKeyup = false;
+  const hotkeyOf = id => ((S && S.hotkeys) || []).find(h => h.id === id) || { id, name: HK_NAMES[id], value: '', ok: true, error: '' };
+  function buildHotkeys() {
+    const box = $('#hkRows');
+    HK_IDS.forEach(id => {
+      const row = el('div', 'row');
+      const k = el('div', 'k', HK_NAMES[id]);
+      const v = el('div', 'v');
+      const field = el('button', 'field sm hk'); field.type = 'button';
+      field.addEventListener('click', () => { if (cap === id) return; stopCap(); cap = id; if (cs.suspendHotkeys) cs.suspendHotkeys(true); paintHotkey(id); });
+      field.addEventListener('blur', () => { if (cap === id) stopCap(); });
+      v.append(field);
+      const act = el('div', 'act');
+      const clear = el('button', 'btn sm danger', '해제'); clear.type = 'button';
+      clear.addEventListener('click', () => saveHotkey(id, ''));
+      act.append(clear);
+      const err = el('p', 'err'); err.hidden = true;
+      row.append(k, v, act, err); box.append(row);
+      hkRows.set(id, { k, field, clear, err });
+    });
+  }
+  function paintHotkey(id, partial) {
+    const r = hkRows.get(id), h = hotkeyOf(id);
+    r.k.textContent = h.name || HK_NAMES[id];
+    r.field.setAttribute('aria-label', (h.name || HK_NAMES[id]) + ' 단축키');
+    const capturing = cap === id;
+    r.field.classList.toggle('cap', capturing);
+    r.field.classList.toggle("unset", !capturing && !h.value);
+    r.field.textContent = capturing ? (partial || '키 입력 대기') : (h.value || '없음');
+    r.clear.disabled = !h.value;
+    const bad = h.ok === false && !!h.value;
+    r.err.textContent = bad ? (h.error || '등록할 수 없는 단축키입니다.') : '';
+    r.err.hidden = !bad;
+  }
+  function paintHotkeys() { HK_IDS.forEach(id => paintHotkey(id)); }
+  function stopCap() { if (!cap) return; const id = cap; cap = null; if (cs.suspendHotkeys) cs.suspendHotkeys(false); paintHotkey(id); }
+  async function saveHotkey(id, value) {
+    if (cap) stopCap();
+    if (hotkeyOf(id).value === value) return;
+    try {
+      S = await cs.saveSettings({ hotkeys: { [id]: value } });
+      resize(secHot, paintHotkeys);
+      recheck().catch(() => {}); // 준비 상태의 단축키 줄도 맞춘다
+    } catch (e) { fail(e); }
+  }
+  // 키 이름: A~Z, 0~9, F1~F12와 아래 표. 순서는 Ctrl+Alt+Shift+Win+키
+  const KEY_NAMES = { PrintScreen: 'PrintScreen', Space: 'Space', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert', Delete: 'Delete' };
+  function keyName(code) {
+    let m = /^Key([A-Z])$/.exec(code); if (m) return m[1];
+    m = /^Digit([0-9])$/.exec(code); if (m) return m[1];
+    m = /^F([1-9]|1[0-2])$/.exec(code); if (m) return 'F' + m[1];
+    return KEY_NAMES[code] || '';
+  }
+  function modsOf(e) {
+    const a = [];
+    if (e.ctrlKey) a.push('Ctrl'); if (e.altKey) a.push('Alt'); if (e.shiftKey) a.push('Shift'); if (e.metaKey) a.push('Win');
+    return a;
+  }
+  function onCapKey(e) {
+    const mods = modsOf(e), key = keyName(e.code);
+    if (!key) { paintHotkey(cap, mods.length ? mods.join('+') + '+' : ''); return; }
+    if (!mods.length) { csUi.toast('Ctrl·Alt·Shift·Win 중 하나 이상과 함께 눌러야 합니다.', 'warn'); return; }
+    swallowKeyup = true;
+    saveHotkey(cap, mods.concat(key).join('+'));
+  }
+  document.addEventListener('keydown', e => {
+    if (!cap || e.key === 'Tab') return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.repeat) return;
+    if (e.key === 'Escape' && !modsOf(e).length) { stopCap(); return; }
+    onCapKey(e);
+  }, true);
+  document.addEventListener('keyup', e => {
+    if (swallowKeyup) { swallowKeyup = false; e.preventDefault(); if (!cap) return; }
+    if (!cap) return;
+    e.preventDefault();
+    // PrintScreen은 keydown 없이 keyup만 오는 PC가 있다
+    if (e.code === 'PrintScreen') { onCapKey(e); swallowKeyup = false; return; }
+    const mods = modsOf(e);
+    paintHotkey(cap, mods.length ? mods.join('+') + '+' : '');
+  }, true);
+
+  // ================= 3. 캡처·녹화 =================
+  const secOpt = $('#sec-options');
+  function paintOptions() {
+    const st = (S && S.settings) || {};
+    document.querySelectorAll('.seg[data-key]').forEach(seg => {
+      seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.val === st[seg.dataset.key])));
+    });
+    secOpt.querySelectorAll('input[type=number][data-key]').forEach(inp => { if (document.activeElement !== inp || String(st[inp.dataset.key]) !== inp.value) inp.value = st[inp.dataset.key] == null ? '' : st[inp.dataset.key]; });
+    secOpt.querySelectorAll('input[type=checkbox][data-key]').forEach(inp => { inp.checked = !!st[inp.dataset.key]; });
+  }
+  async function saveSetting(key, value) {
+    try { S = await cs.saveSettings({ settings: { [key]: value } }); }
+    catch (e) { fail(e); }
+    paintOptions();
+  }
+  secOpt.addEventListener('click', e => {
+    const b = e.target.closest('.seg[data-key] button'); if (!b || b.getAttribute('aria-pressed') === 'true') return;
+    const seg = b.closest('.seg');
+    seg.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    saveSetting(seg.dataset.key, b.dataset.val);
+  });
+  secOpt.addEventListener('change', e => {
+    const inp = e.target; const key = inp.dataset && inp.dataset.key; if (!key) return;
+    if (inp.type === 'checkbox') { saveSetting(key, inp.checked); return; }
+    const cur = S && S.settings ? S.settings[key] : '';
+    let n = Math.round(Number(inp.value));
+    if (inp.value.trim() === '' || !isFinite(n)) { inp.value = cur; return; }
+    n = Math.max(Number(inp.min), Math.min(Number(inp.max), n));
+    inp.value = n;
+    if (n !== cur) saveSetting(key, n);
+  });
+
+  // ================= 4. 저장 폴더 =================
+  const secFolders = $('#sec-folders');
+  const FOLDER_KINDS = [['capture', '캡처'], ['gif', 'GIF'], ['video', 'MP4']];
+  const folderRows = new Map();
+  function buildFolders() {
+    const box = $('#folderRows');
+    FOLDER_KINDS.forEach(([kind, name]) => {
+      const row = el('div', 'row');
+      const v = el('div', 'v');
+      const dflt = el('span', 'dflt', '기본 위치'); const path = el('span', 'path mono'); const blocked = el('span', 'st warn', '쓰기 불가 · 앱 폴더에 저장'); blocked.hidden = true;
+      v.append(dflt, path, blocked);
+      const act = el('div', 'act');
+      const pick = el('button', 'btn sm', '변경'); pick.type = 'button';
+      const clear = el('button', 'btn sm danger', '해제'); clear.type = 'button';
+      pick.addEventListener('click', () => busy(pick, () => changeFolder(() => cs.pickFolder(kind))).then(paintFolders));
+      clear.addEventListener('click', () => busy(clear, () => changeFolder(() => cs.clearFolder(kind))).then(paintFolders));
+      act.append(pick, clear);
+      row.append(el('div', 'k', name), v, act); box.append(row);
+      folderRows.set(kind, { dflt, path, clear, blocked });
+    });
+  }
+  function paintFolders() {
+    const f = (S && S.folders) || {};
+    FOLDER_KINDS.forEach(([kind]) => {
+      const r = folderRows.get(kind), it = f[kind] || {};
+      r.dflt.hidden = !!it.path;
+      r.path.textContent = it.blocked ? (it.wanted || '') : (it.path || it.effective || '');
+      r.blocked.hidden = !it.blocked;
+      r.path.classList.toggle('dim', !it.path);
+      r.clear.disabled = !it.path;
+    });
+  }
+  async function changeFolder(call) {
+    await call();
+    S = await cs.getSettings();
+    resize(secFolders, paintFolders);
+    recheck().catch(() => {}); // 준비 상태의 저장 폴더 줄도 맞춘다
+  }
+
+  // ================= 5. FFmpeg =================
+  function paintFfmpeg() {
+    const ff = (R && R.ffmpeg) || {};
+    const found = !!ff.path;
+    const where = $('#ffWhere');
+    where.textContent = ff.where || (found ? '' : '없음');
+    where.className = 'st' + (found ? '' : ' warn');
+    $('#ffPath').textContent = ff.path || '';
+    $('#ffVer').textContent = ff.version || '없음';
+  }
+  $('#ffPick').addEventListener('click', e => busy(e.currentTarget, async () => {
+    R = await cs.pickFfmpeg();
+    resize(secReady, paintReady);
+    resize($('#sec-ffmpeg'), paintFfmpeg);
+  }));
+
+  // ================= 6. 프로그램 =================
+  const secProg = $('#sec-program');
+  function paintProgram() {
+    $('#appVer').textContent = (S && S.version) || '';
+    $('#autoStart').checked = !!(S && S.autoStart);
+    $('#dataDir').textContent = (S && S.dataDir) || '';
+  }
+  // ---- 업데이트: 상태 글 한 줄 + 진행 막대. 버튼은 지금 할 수 있는 것 하나(업데이트 · 취소 · 다시 시작) ----
+  const upd = csUpdate(cs);
+  const hm = t => { const m = /T([0-9]{2}:[0-9]{2})/.exec(t || ''); return m ? m[1] : ''; };
+  const GO = { get: '업데이트', stop: '취소', apply: '다시 시작' };
+  let updKey = null, updFilled = false, updGo = '';
+  upd.watch(u => {
+    if (!updFilled) { updFilled = true; $('#updAuto').checked = !!u.auto; $('#updProxy').value = u.proxy || ''; }
+    const seen = hm(u.checkedAt) ? ` · ${hm(u.checkedAt)} 확인` : '';
+    let text, kind = ''; updGo = '';
+    if (!u.supported) text = '개발본 · 업데이트 미지원';
+    else if (u.phase === 'downloading') { text = `${u.latest} 다운로드 중 ${upd.percent()}%`; updGo = 'stop'; }
+    else if (u.phase === 'verifying') text = '업데이트 파일 검사 중';
+    else if (u.phase === 'applying') text = '업데이트 적용 중';
+    else if (u.phase === 'ready') { text = `${u.staged} 업데이트 준비됨${u.busy ? ' · ' + u.busy : ''}`; kind = u.busy ? 'warn' : 'ok'; updGo = 'apply'; }
+    else if (u.phase === 'error') { text = '업데이트 실패 · ' + u.error; kind = 'warn'; updGo = u.hasNew ? 'get' : ''; }
+    else if (u.checking) text = '확인 중';
+    else if (u.status && u.status !== 'ok' && u.status !== 'none') { text = '확인 실패 · ' + u.message + seen; kind = 'warn'; updGo = u.hasNew ? 'get' : ''; }
+    else if (u.hasNew) { text = `새 버전 ${u.latest} · ${upd.mb(u.size)}`; updGo = 'get'; }
+    else if (!u.online) text = '저장소 미설정';
+    else if (!u.status) text = '확인 안 함';
+    else if (u.status === 'ok') { text = '최신 버전' + seen; kind = 'ok'; }
+    else text = u.message + seen;
+    const paint = () => {
+      const t = $('#updState'), b = $('#updGo'); let bar = $('#updBar');
+      t.textContent = text; t.className = 'st' + (kind ? ' ' + kind : '');
+      if (u.phase !== 'downloading') { if (bar) bar.remove(); }
+      else { if (!bar) { bar = el('div', 'upd-bar fade'); bar.id = 'updBar'; bar.append(el('i')); t.after(bar); } bar.firstChild.style.width = upd.percent() + '%'; }
+      b.hidden = !updGo; b.textContent = GO[updGo] || ''; b.classList.toggle('primary', updGo !== 'stop'); b.disabled = updGo === 'apply' && !!u.busy;
+      $('#updCheck').disabled = !u.online || u.checking || upd.moving();
+      $('#updFile').disabled = !u.supported || upd.moving();
+    };
+    const key = u.phase + updGo + kind; // 단계가 바뀔 때만 높이를 잇는다(진행률은 그대로 고침)
+    if (key === updKey) paint(); else { updKey = key; resize(secProg, paint); }
+  });
+  const updAct = async (what, more) => { const why = await upd.act(what, more); if (why) csUi.toast(why, 'bad'); };
+  $('#updGo').addEventListener('click', () => updAct({ get: 'download', stop: 'cancel', apply: 'apply' }[updGo] || 'state'));
+  $('#updCheck').addEventListener('click', () => updAct('check'));
+  $('#updFile').addEventListener('click', () => updAct('file'));
+  $('#updAuto').addEventListener('change', e => updAct('settings', { auto: e.target.checked }));
+  $('#updProxy').addEventListener('change', async e => {
+    const why = await upd.act('settings', { proxy: e.target.value.trim() }), er = $('#updProxyErr');
+    resize(secProg, () => { er.hidden = !why; er.textContent = why; });
+  });
+  $('#autoStart').addEventListener('change', async e => {
+    try { S = await cs.setAutoStart(e.target.checked); } catch (err) { fail(err); }
+    paintProgram();
+  });
+  $('#dataOpen').addEventListener('click', () => {
+    Promise.resolve(cs.showInFolder((S && S.dataDir) || '')).then(ok => { if (ok === false) csUi.toast('폴더를 찾을 수 없습니다.', 'bad'); }).catch(fail);
+  });
+
+  // ================= 전체 다시 불러 그리기 =================
+  function paintAll() {
+    resize(secReady, paintReady);
+    resize(secHot, paintHotkeys);
+    paintOptions();
+    resize(secFolders, paintFolders);
+    resize($('#sec-ffmpeg'), paintFfmpeg);
+    resize(secProg, paintProgram);
+    drawn = true;
+  }
+  async function reload() {
+    const [s, r] = await Promise.all([cs.getSettings(), cs.checkReadiness()]);
+    S = s; R = r;
+    paintAll();
+  }
+  buildHotkeys(); buildFolders();
+  window.settingsTest = { reload };
+  reload().catch(fail);
+  upd.load();
+})();
+</script>
+</body>
+</html>

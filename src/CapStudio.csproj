@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>disable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>CapStudio</AssemblyName>
+    <RootNamespace>CapStudio</RootNamespace>
+    <Version>0.2.0</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- 트레이 대기 메모리를 낮게: 백그라운드 GC 스레드·PGO 계측 끔 -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <TieredPGO>false</TieredPGO>
+    <NoWarn>$(NoWarn);CA1416;WFO1000</NoWarn>
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+  </PropertyGroup>
+  <!-- 공용 업데이터: 공개 소스에서는 이 폴더의 toolupdate/에 같이 들어 있음 -->
+  <PropertyGroup>
+    <ToolUpdateDir Condition="'$(ToolUpdateDir)' == ''">toolupdate/</ToolUpdateDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="toolupdate/**" />
+    <Compile Include="$(ToolUpdateDir)*.cs" LinkBase="toolupdate" />
+  </ItemGroup>
+  <!-- 독립판: 실행 환경(.NET 8)을 exe 한 파일에 같이 싣는다 (dotnet publish -r win-x64) -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <!-- 같이 싣는 .NET 버전 고정: 라이선스 표기(dist-licenses.md·THIRD-PARTY-NOTICES.txt)와 맞춘다. 올릴 때 같이 고친다 -->
+    <RuntimeFrameworkVersion>8.0.25</RuntimeFrameworkVersion>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\ui\**\*" LinkBase="ui" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+</Project>
