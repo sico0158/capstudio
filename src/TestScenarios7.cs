@@ -260,7 +260,7 @@ static partial class TestRunner
         foreach (var it in items.Take(7)) { kind = null; it.PerformClick(); res.Add(it.Text + "=" + await Now("")); }
         Check("트레이 메뉴 캡처 5종·녹화 2종", string.Join(" · ", res) == "영역 캡처=오버레이 region · 창 캡처=오버레이 window · 전체 화면 캡처=capture · 직전 영역 캡처=capture · 고정 크기 캡처=오버레이 fixed · GIF 녹화=오버레이 record · MP4 녹화=오버레이 record", string.Join(" · ", res));
         var wins = new List<string>();
-        foreach (var (text, page) in new[] { ("영상·GIF 편집기", "editor"), ("실행 창", "launcher"), ("설정", "settings") }) { items.First(x => x.Text == text).PerformClick(); bool ok = await Until(() => EditorForm.Open.Any(f => f.Page == page && f.Ready), 15000); wins.Add(page + "=" + ok); foreach (var f in EditorForm.Open.ToArray()) f.Close(); await Wait(400); }
+        foreach (var (text, page) in new[] { ("영상·GIF 편집기", "editor"), ("실행 창", "launcher"), ("앱 설정", "settings") }) { items.First(x => x.Text == text).PerformClick(); bool ok = await Until(() => EditorForm.Open.Count == 1 && EditorForm.Open.Any(f => (f.Tab ?? f.Page) == page && f.Ready), 15000); wins.Add(page + "=" + ok); foreach (var f in EditorForm.Open.ToArray()) f.Close(); await Wait(400); }
         Check("트레이 메뉴 창 3종 · 버전 줄 · 종료 항목 있음", wins.All(x => x.EndsWith("True")) && items.Any(x => x.Text == "버전 " + Program.Version && !x.Enabled) && items[^1].Text == "종료", string.Join(" · ", wins));
         App.ToggleLauncher(); bool tOpen = App.Tray.Launcher is { IsDisposed: false }; App.ToggleLauncher(); await Wait(200); Check("트레이 왼쪽 누르기: 실행 창 열고 다시 누르면 닫힘", tOpen && App.Tray.Launcher is null or { IsDisposed: true });
 
@@ -282,7 +282,7 @@ static partial class TestRunner
 
         // ---- 처음 켠 PC: 설정(준비 상태)부터, 닫으면 실행 창 ----
         var first = App.OpenFirstRun(); await Until(() => first.Ready, 15000); bool noLauncher = App.Tray.Launcher is null or { IsDisposed: true }; first.Close(); bool after = await Until(() => App.Tray.Launcher is { IsDisposed: false, Ready: true }, 15000);
-        Check("첫 실행: 준비 상태 창 → 닫으면 실행 창", first.Page == "settings" && noLauncher && after, $"{noLauncher} {after}"); App.Tray.Launcher?.Close();
+        Check("첫 실행: 준비 상태 창 → 닫으면 실행 창", first.Tab == "settings" && noLauncher && after, $"{noLauncher} {after}"); App.Tray.Launcher?.Close();
 
         // ---- 설정: FFmpeg 직접 지정 · 업데이트 줄 ----
         var se = await OpenReady("settings"); var exe = FfmpegService.Find(); Dialogs.TestAnswers.Enqueue(exe); await Js(se, "document.getElementById('ffPick').click()"); await Until(() => Store.S.ffmpegPath != "", 5000); await Wait(700);

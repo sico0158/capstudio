@@ -6,7 +6,8 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace CapStudio;
 
-/// <summary>WebView2 화면 창 하나(편집기·오디오 합성·편집(캡처 그림)·설정·런처). 화면 파일은 https://app.capstudio.local/ 로 연다.
+/// <summary>WebView2 화면 창 하나(통합 창·편집(캡처 그림)·런처). 통합 창(editor)은 영상 편집·프로젝트·히스토리·편집기 설정과 오디오 합성(mux)·앱 설정(settings)을 한 창 안에서 바꿔 보인다.
+/// 화면 파일은 https://app.capstudio.local/ 로 연다.
 /// 창을 전부 닫으면 WebView2 프로세스가 내려가 트레이 대기 메모리가 작아진다</summary>
 class EditorForm : Form
 {
@@ -20,6 +21,11 @@ class EditorForm : Form
     public event Action PageReady;
     public Action<string> OnPageEvent;       // 화면이 보낸 알림(시험·창 사이 연결용)
     readonly List<string> pending = new();   // 화면이 뜨기 전에 온 메시지
+    // ---- 통합 창(editor)만: 지금 보이는 화면과 저장하지 않은 작업 ----
+    public string Tab;                       // editor · projects · history · about · mux · settings
+    public string Work;                      // 끄면 잃는 작업의 이름(편집 중인 영상, 오디오 합성). 없으면 null
+    public bool LeftSettings;                // 앱 설정 말고 다른 화면도 봤음(첫 실행에서 닫을 때 실행 창을 열지 정함)
+    public static string TitleOf(string tab) => "CapStudio · " + (tab == "mux" ? "오디오 합성" : tab == "settings" ? "앱 설정" : "영상·GIF 편집기");
     readonly Dictionary<string, string> media = new();
     static Task<CoreWebView2Environment> envTask;
     public static readonly List<EditorForm> Open = new();
@@ -37,13 +43,13 @@ class EditorForm : Form
         Load += async (s, e) => await Init();
         FormClosing += (s, e) =>
         {
-            if (Page == "editor" && Busy.IsBusy && e.CloseReason == CloseReason.UserClosing && !Program.TestMode && !App.Quitting
-                && MessageBox.Show(this, "변환·녹화 작업이 진행 중입니다. 창을 닫을까요?", "CapStudio", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) e.Cancel = true;
+            if (e.CloseReason == CloseReason.UserClosing && !App.Quitting && CloseAsk() is { } ask
+                && !(Program.TestMode ? TestAsk?.Invoke(ask) ?? true : MessageBox.Show(this, ask, "CapStudio", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)) e.Cancel = true;
         };
         FormClosed += (s, e) =>
         {
             closed = true; Open.Remove(this); Bridge.Dispose();
-            if (Page == "settings" && App.Tray is { HotkeysSuspended: true }) App.Tray.SuspendHotkeys(false);
+            if (Page == "editor" && App.Tray is { HotkeysSuspended: true }) App.Tray.SuspendHotkeys(false);
             // 화면 부품이 켜지는 도중에 치우면 주인 없는 브라우저 프로세스가 몇 초 남아 바로 다시 여는 창이 6초 늦거나 실패한다.
             // 창에서 떼어만 두고, 다 켜진 뒤 Init이 치운다
             if (starting && !App.Quitting) Controls.Remove(View); else try { View.Dispose(); } catch { }
@@ -51,6 +57,18 @@ class EditorForm : Form
         };
         Open.Add(this);
     }
+
+    public static Func<string, bool> TestAsk; // 시험용: 확인 창 대신 답함(없으면 닫음)
+    /// <summary>창을 닫기 전에 물을 글. 물을 일이 없으면 null</summary>
+    public string CloseAsk()
+    {
+        if (Page != "editor") return null;
+        if (Busy.IsBusy) return "진행 중인 작업이 있습니다. 창을 닫을까요?";
+        // 앱 설정을 닫는다고 생각하고 X를 누르면 안 보이는 편집 내용까지 사라진다. 지금 화면에 안 보이는 작업이 있을 때만 묻는다
+        string here = Tab == "mux" ? MuxWork : Tab == "settings" ? null : EditWork;
+        return Work == null || Work == here ? null : $"창을 닫으면 이 작업도 함께 닫힙니다: {Work}\n저장하지 않은 내용은 사라집니다. 닫을까요?";
+    }
+    public const string EditWork = "편집 중인 영상 있음", MuxWork = "오디오 합성 작업 있음"; // ui/capstudio-ext.js reportWork와 같은 글
 
     public static Size Dp(Size s, int dpi) => new(Coords.Scale(s.Width, dpi), Coords.Scale(s.Height, dpi));
     /// <summary>창 자리: 시험이면 --monitor로 고른 모니터, 아니면 마우스가 있는 모니터의 가운데</summary>
@@ -107,8 +125,7 @@ class EditorForm : Form
             cw.NewWindowRequested += (s, e) => { e.Handled = true; };
             // 우리 화면 주소 밖으로는 이동하지 않는다(창에 파일을 끌어다 놓으면 그 파일로 넘어가 편집 내용이 사라지고 남의 스크립트가 브리지를 부를 수 있다)
             cw.NavigationStarting += (s, e) => { if (!e.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; BlockedNavigations++; Log.Info($"{Page}: 화면 이동 막음"); } };
-            cw.FrameNavigationStarting += (s, e) => { if (!e.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase) && !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) e.Cancel = true; };
-            cw.DocumentTitleChanged += (s, e) => { if (Page is "editor" or "mux") Text = "CapStudio · " + (Page == "editor" ? "영상·GIF 편집기" : "MP4 오디오 합성"); };
+            cw.FrameNavigationStarting += (s, e) => { if (!e.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase) && !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; BlockedNavigations++; Log.Info($"{Page}: 안쪽 화면 이동 막음"); } };
             cw.ProcessFailed += (s, e) => Log.Info($"{Page}: 화면 프로세스 실패 {e.ProcessFailedKind}");
             // 파일을 이어서 받을 때 브라우저가 띄우는 '여러 파일 다운로드' 확인에 막히지 않게 우리 화면만 허용한다
             cw.PermissionRequested += (s, e) => { if (e.PermissionKind == CoreWebView2PermissionKind.MultipleAutomaticDownloads && e.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase)) { e.State = CoreWebView2PermissionState.Allow; Log.Info($"{Page}: 이어 받기 허용"); } };
@@ -116,7 +133,7 @@ class EditorForm : Form
             cw.DownloadStarting += (s, e) => { e.Handled = true;
                 if (Program.TestMode) { var td = Path.Combine(Store.DataDir, "downloads"); Directory.CreateDirectory(td); e.ResultFilePath = Path.Combine(td, Path.GetFileName(e.ResultFilePath)); } // 시험은 사용자의 다운로드 폴더를 쓰지 않는다
                 Log.Info($"{Page}: 내려받기 {e.ResultFilePath}"); Bridge.Emit(new JsonObject { ["t"] = "download", ["path"] = e.ResultFilePath }); };
-            cw.Navigate($"https://{Host}/{Page}.html");
+            cw.Navigate($"https://{Host}/{Page}.html{(Tab is "mux" or "settings" ? "#" + Tab : "")}"); // 첫 화면은 주소로 넘겨 편집 화면이 먼저 보이지 않게 한다
         }
         catch (Exception e)
         {
@@ -151,10 +168,20 @@ class EditorForm : Form
                 foreach (var o in e.AdditionalObjects) paths.Add(o is CoreWebView2File f ? f.Path : "");
                 Post(new JsonObject { ["t"] = "filePaths", ["id"] = j["id"]?.GetValue<int>() ?? 0, ["paths"] = paths });
             }
+            else if (t == "view" && Page == "editor") OnTab((string)j["name"]);
+            else if (t == "work" && Page == "editor") Work = (string)j["name"];
             else if (t == "event") OnPageEvent?.Invoke((string)j["name"]);
         }
         catch (Exception ex) { Log.Error("화면 메시지", ex); }
     }
+
+    void OnTab(string tab)
+    {
+        Tab = tab; Text = TitleOf(tab);
+        if (tab == "settings") Updates.Auto(); else LeftSettings = true;
+    }
+    /// <summary>통합 창의 화면을 바꾼다. editor는 오디오 합성·앱 설정에서만 돌아온다(프로젝트·히스토리를 보고 있으면 그대로 둠)</summary>
+    public void ShowTab(string tab) => Post(new JsonObject { ["t"] = "showView", ["name"] = tab });
 
     /// <summary>화면으로 알림을 보낸다. 화면이 아직 안 떴으면 뜬 뒤에 보낸다</summary>
     public void Post(JsonObject msg)

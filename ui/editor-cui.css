@@ -116,6 +116,9 @@ body.cs-shell .cs-side-sep{height:1px;background:var(--border);margin:8px 6px;fl
 body.cs-shell .main{padding:0!important;min-width:0;height:100vh;overflow:hidden;background:var(--page)!important}
 body.cs-shell .main>.section{display:none!important}
 body.cs-shell .main>.section.active{display:block!important;height:100%;overflow:auto;padding:16px 24px 32px!important;max-width:none!important;margin:0!important}
+/* 오디오 합성·앱 설정: 화면 전체를 iframe이 쓴다. 여백·스크롤은 안쪽 화면 것 */
+body.cs-shell .main>.section.cs-page.active{padding:0!important;overflow:hidden}
+.cs-page>iframe{display:block;width:100%;height:100%;border:0;background:var(--page)}
 body.cs-shell .main>#editor.section.active{display:grid!important;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto;gap:8px;overflow:hidden;padding:8px 14px 12px!important}
 
 /* 머리 1줄 */

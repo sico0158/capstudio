@@ -17,8 +17,8 @@
     history: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     about: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
     launcher: '<path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.5"/>',
-    mux: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
-    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M4.2 7.5l2.1 1.2M17.7 15.3l2.1 1.2M4.2 16.5l2.1-1.2M17.7 8.7l2.1-1.2"/>',
+    csMux: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
+    csSettings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M4.2 7.5l2.1 1.2M17.7 15.3l2.1 1.2M4.2 16.5l2.1-1.2M17.7 8.7l2.1-1.2"/>',
     film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   };
 
@@ -67,8 +67,8 @@
   // ---------- 옆 메뉴 ----------
   const side = document.querySelector('.side');
   const logo = document.querySelector('.logo'); if (logo) logo.textContent = 'CapStudio';
-  const NAV_NAME = { editor: '영상 편집', projects: '프로젝트', history: '히스토리', about: '편집기 설정' };
-  const EXT_NAME = [[/캡처/, '캡처·녹화', 'launcher'], [/오디오/, '오디오 합성', 'mux'], [/프로그램 설정|앱 설정/, '앱 설정', 'settings']];
+  const NAV_NAME = { editor: '영상 편집', projects: '프로젝트', history: '히스토리', about: '편집기 설정', csMux: '오디오 합성', csSettings: '앱 설정' };
+  const EXT_NAME = [[/캡처/, '캡처·녹화', 'launcher']]; // 이 창의 화면이 아니라 실행 창을 여는 단추
   let firstExt = null;
   side.querySelectorAll('.nav').forEach(b => {
     let name, icon;

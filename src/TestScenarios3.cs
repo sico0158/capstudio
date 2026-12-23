@@ -98,9 +98,12 @@ static partial class TestRunner
     /// <summary>글자를 투명하게 한 화면 그림(ClearType 글자 가장자리의 파랑·빨강 번짐을 보라로 잘못 세지 않게). 글자색은 PurpleScan이 따로 본다</summary>
     static async Task<string> TextlessShot(EditorForm f, string name)
     {
-        await Js(f, "(() => { const s = document.createElement('style'); s.id = '__noText'; s.textContent = '*:not(#__a#__b#__c){color:transparent!important;text-shadow:none!important;caret-color:transparent!important} *:not(#__a#__b#__c)::placeholder{color:transparent!important}'; document.head.append(s); })()");
+        // 통합 창의 안쪽 화면을 볼 때는 바깥(왼쪽 메뉴) 글자도 같이 투명하게
+        const string Hide = "(() => { const s = document.createElement('style'); s.id = '__noText'; s.textContent = '*:not(#__a#__b#__c){color:transparent!important;text-shadow:none!important;caret-color:transparent!important} *:not(#__a#__b#__c)::placeholder{color:transparent!important}'; document.head.append(s); })()";
+        const string Show = "document.getElementById('__noText').remove()"; bool two = Scope.TryGetValue(f, out _);
+        await Js(f, Hide); if (two) await JsIn(f, null, Hide);
         await Wait(120); var p = await Shot(f, name);
-        await Js(f, "document.getElementById('__noText').remove()");
+        await Js(f, Show); if (two) await JsIn(f, null, Show);
         return p;
     }
     static async Task<(int purple, int total)> PurplePixels(EditorForm f, string shotPath)

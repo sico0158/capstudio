@@ -60,6 +60,7 @@ static partial class TestRunner
         "reopen" => Reopen(),
         "firstmp4" => FirstMp4(),
         "playstop" => PlayStop(),
+        "inline" => InlineViews(),
         "capture" => CaptureCoords(),
         "record" => RecordAv(),
         "flows" => Flows(),
@@ -90,8 +91,15 @@ static partial class TestRunner
     public static string Q(string s) => JsonSerializer.Serialize(s);
 
     /// <summary>화면에서 스크립트를 돌리고 값(Promise면 끝난 값)을 받는다</summary>
-    public static async Task<JsonNode> Js(EditorForm f, string expr)
+    public static Task<JsonNode> Js(EditorForm f, string expr) => JsIn(f, Scope.TryGetValue(f, out var view) ? view : null, expr);
+    // 통합 창을 앱 설정·오디오 합성으로 열었으면(OpenReady) 스크립트를 그 안쪽 화면(iframe)에서 돌린다
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<EditorForm, string> Scope = new();
+    const string Doc = "document.getElementById('{0}').firstChild.contentWindow";
+    static string FrameOf(string view) => Doc.Replace("{0}", view == "mux" ? "csMux" : "csSettings");
+    /// <summary>view: null이면 창의 바깥 화면(편집기), mux·settings면 그 안쪽 화면</summary>
+    public static async Task<JsonNode> JsIn(EditorForm f, string view, string expr)
     {
+        if (view != null) expr = $"{FrameOf(view)}.eval({Q(expr)})";
         var payload = new JsonObject { ["expression"] = expr, ["awaitPromise"] = true, ["returnByValue"] = true, ["userGesture"] = true };
         var raw = await f.View.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", payload.ToJsonString());
         var j = JsonNode.Parse(raw);
@@ -112,6 +120,13 @@ static partial class TestRunner
     {
         var f = App.OpenWindow(page, file);
         if (!await Until(() => f.Ready, 30000)) throw new Exception(page + " 화면이 준비되지 않음");
+        Scope.Remove(f);
+        if (page is "mux" or "settings")
+        {
+            bool up = false; for (int i = 0; i < 300 && !up; i++) { up = f.Tab == page && (await JsIn(f, null, $"(() => {{ try {{ const w = {FrameOf(page)}; return !!w.csPage && w.document.readyState === 'complete'; }} catch (e) {{ return false; }} }})()"))?.GetValue<bool>() == true; if (!up) await Wait(50); }
+            if (!up) throw new Exception(page + " 안쪽 화면이 준비되지 않음");
+            Scope.Add(f, page);
+        }
         await Js(f, Prep);
         return f;
     }

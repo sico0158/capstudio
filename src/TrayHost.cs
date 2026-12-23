@@ -107,7 +107,7 @@ class TrayHost : ApplicationContext
         m.Items.Add(new ToolStripSeparator());
         Add("영상·GIF 편집기", () => App.OpenWindow("editor", null));
         Add("실행 창", () => App.OpenWindow("launcher", null));
-        Add("설정", () => App.OpenWindow("settings", null));
+        Add("앱 설정", () => App.OpenWindow("settings", null));
         m.Items.Add(new ToolStripSeparator());
         // 버전 줄: 알릴 업데이트가 있을 때만 눌리고 설정을 연다
         var ver = new ToolStripMenuItem("버전 " + Program.Version) { Enabled = false }; ver.Click += (s, e) => App.OpenWindow("settings", null); m.Items.Add(ver);
@@ -230,7 +230,7 @@ static class App
     public static EditorForm OpenWindow(string name, string file)
     {
         if (name is ("editor" or "mux" or "annotate") && Updating()) throw new BridgeError("업데이트 적용 중입니다.");
-        if (name is "launcher" or "settings") Updates.Auto();
+        if (name == "launcher") Updates.Auto(); // 앱 설정은 그 화면이 보일 때(EditorForm.OnTab)
         switch (name)
         {
             case "launcher":
@@ -260,25 +260,18 @@ static class App
                     Tray.Launcher = f; f.Show(); if (!Program.TestMode) f.Activate();
                     return f;
                 }
+            // 통합 창 하나: 이미 열려 있으면 새 창 없이 그 창의 화면만 바꾼다(편집하던 내용은 그대로)
             case "editor":
-                {
-                    var f = Find("editor");
-                    if (f == null) { f = new EditorForm("editor") { Text = "CapStudio · 영상·GIF 편집기", MinimumSize = new Size(960, 650) }; f.PlaceCenter(new Size(1420, 900)); f.Show(); }
-                    else if (!Program.TestMode) { if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); }
-                    return f;
-                }
             case "mux":
-                {
-                    var f = Find("mux");
-                    if (f == null) { f = new EditorForm("mux") { Text = "CapStudio · MP4 오디오 합성", MinimumSize = new Size(640, 550) }; f.PlaceCenter(new Size(850, 770)); f.Show(); }
-                    else if (!Program.TestMode) f.Activate();
-                    return f;
-                }
             case "settings":
                 {
-                    var f = Find("settings");
-                    if (f == null) { f = new EditorForm("settings") { Text = "CapStudio · 설정", MinimumSize = new Size(560, 420) }; f.PlaceCenter(new Size(780, 760)); f.Show(); }
-                    else if (!Program.TestMode) { if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); }
+                    var f = Find("editor");
+                    if (f == null) { f = new EditorForm("editor") { Text = EditorForm.TitleOf(name), Tab = name, MinimumSize = new Size(960, 650) }; f.PlaceCenter(new Size(1420, 900)); f.Show(); }
+                    else
+                    {
+                        f.ShowTab(name);
+                        if (!Program.TestMode) { if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); }
+                    }
                     return f;
                 }
             case "annotate":
@@ -300,12 +293,12 @@ static class App
         throw new BridgeError("알 수 없는 창: " + name);
     }
 
-    /// <summary>처음 켠 PC: 준비 상태 점검(설정 창)부터 보이고, 그 창을 닫으면 실행 창(런처)을 연다</summary>
+    /// <summary>처음 켠 PC: 준비 상태 점검(앱 설정 화면)부터 보이고, 그 창을 닫으면 실행 창(런처)을 연다</summary>
     public static EditorForm OpenFirstRun()
     {
         var f = OpenWindow("settings", null);
-        // 편집기를 이미 열었으면 실행 창은 안 띄움
-        f.FormClosed += (s, e) => { if (!Quitting && Tray != null) Tray.Ui.BeginInvoke(() => { if (!Quitting && Find("editor") == null) OpenWindow("launcher", null); }); };
+        // 앱 설정 말고 다른 화면도 봤으면 실행 창은 안 띄움
+        f.FormClosed += (s, e) => { if (!Quitting && Tray != null && !f.LeftSettings) Tray.Ui.BeginInvoke(() => { if (!Quitting && Find("editor") == null) OpenWindow("launcher", null); }); };
         return f;
     }
 
@@ -392,7 +385,7 @@ static class App
         if (RecordReady.Current is { } ready) { if (ready.Kind == kind) ready.Start(); else ready.SetKind(kind); return; } // 준비 중 같은 단축키 = 녹화 시작
         if (FfmpegService.Find() == null)
         {
-            Toast.Say("녹화에는 FFmpeg가 필요합니다. 설정의 준비 상태에서 설치하세요.");
+            Toast.Say("녹화에는 FFmpeg가 필요합니다. 앱 설정의 준비 상태에서 설치하세요.");
             if (!Program.TestMode) OpenWindow("settings", null);
             return;
         }
@@ -424,6 +417,7 @@ static class App
             if (!saveNow && Store.S.afterRecord == "editor")
             {
                 var f = OpenWindow("editor", null);
+                f.Work = EditorForm.EditWork; // 화면이 다 불러와 스스로 알리기 전에 업데이트가 창을 닫지 않게
                 var name = (kind == "gif" ? "GIF녹화_" : "녹화_") + Store.Stamp() + ".mp4";
                 f.Post(new JsonObject { ["t"] = "loadVideo", ["url"] = f.MediaUrl(tempMp4), ["name"] = name, ["path"] = tempMp4, ["kind"] = kind });
                 Finished?.Invoke("record-editor", tempMp4);

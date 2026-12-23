@@ -45,8 +45,8 @@ static class Updates
         if (RecordReady.Current != null || RecordReady.Starting) return "녹화 준비 중";
         if (App.Capturing) return "캡처 중";
         if (Busy.IsBusy) return "변환 중";
-        if (App.Find("editor") != null) return "영상·GIF 편집기 열림";
-        if (App.Find("mux") != null) return "오디오 합성 창 열림";
+        // 통합 창은 앱 설정에서 [다시 시작]을 누르는 창이기도 하다. 열려 있는 것만으로 막지 않고, 끄면 잃는 작업이 있을 때만 막는다
+        if (App.Find("editor") is { } ed && (ed.Work ?? (ed.Ready ? null : "영상·GIF 편집기 여는 중")) is { } work) return work;
         if (App.Find("annotate") != null) return "캡처 편집 창 열림";
         if (PinForm.Open.Count > 0) return $"핀 고정 {PinForm.Open.Count}개 열림";
         if (Busy.OtherBusy()) return "다른 CapStudio 작업 중";
@@ -57,9 +57,11 @@ static class Updates
     {
         if (Reason() is { } why) return why;
         if (!Busy.Block(true)) return "변환 중";
-        Applying = true; return null;
+        Applying = true; Lock(true); return null;
     }
-    public static bool Release() { Busy.Block(false); Applying = false; return true; }
+    public static bool Release() { Busy.Block(false); Applying = false; Lock(false); return true; }
+    // 꺼지기까지 1초쯤 사이에 통합 창에서 새 작업을 시작해 잃지 않게 화면 조작을 막는다
+    static void Lock(bool on) => App.Find("editor")?.Post(new JsonObject { ["t"] = "applying", ["on"] = on });
 
     /// <summary>끊긴 교체가 있거나 교체 중이면 true(이번 실행은 끝냄. 도우미가 다시 켠다)</summary>
     public static bool Resume() => Updater.Resume(Options());
@@ -102,7 +104,7 @@ static class Updates
         if (now == phase) { if (!moving) App.IdleSoon(); return; }
         var was = phase; phase = now; if (moving) return;
         App.IdleSoon();
-        if (was == "idle" || App.Find("launcher") != null || App.Find("settings") != null) return;
+        if (was == "idle" || App.Find("launcher") != null || App.Find("editor") is { Tab: "settings" }) return;
         if (now == "ready") Toast.Say($"{s["staged"]} 업데이트 준비됨"); else if (now == "error") Toast.Say("업데이트 실패 · " + s["error"]);
     }
 

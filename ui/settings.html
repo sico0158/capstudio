@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CapStudio 설정</title>
+<title>CapStudio 앱 설정</title>
 <!-- CUI (MIT) Copyright (c) 2026 The CUI authors — 색·크기·시간은 cui.css 변수만 쓴다 -->
 <link rel="stylesheet" href="cui.css">
 <link rel="stylesheet" href="update.css">
@@ -14,10 +14,9 @@
 <style>
 /* 설정·준비 상태 점검: 구역은 제목 + 가는 선으로만 나눈다(카드 없음) */
 html{scrollbar-gutter:stable}
-main{padding:8px 24px 40px}
+main{max-width:860px;padding:8px 24px 40px} /* 통합 창이 넓어도 값과 버튼이 멀어지지 않게 */
 .top{display:flex;align-items:center;height:44px}
 .top h1{font-size:16px}
-.top .right{margin-left:auto;display:flex;align-items:center;gap:8px}
 .sec{margin:0 -12px;padding:14px 12px 18px;border-top:1px solid var(--border);border-radius:0 0 var(--r-item) var(--r-item);scroll-margin-top:8px}
 .sec.flash{animation:flash calc(var(--t-open) * 2) var(--ease)}
 .sec-h{display:flex;align-items:center;gap:6px;min-height:var(--h-sm);margin-bottom:6px}
@@ -67,7 +66,7 @@ main{padding:8px 24px 40px}
 </head>
 <body>
 <main>
-  <header class="top"><h1>설정</h1><div class="right"><button type="button" class="btn sm" id="openEditor">영상·GIF 편집기 열기</button><button type="button" class="btn sm" id="openLauncher">실행 창 열기</button></div></header>
+  <header class="top"><h1>앱 설정</h1></header>
 
   <section class="sec" id="sec-ready">
     <div class="sec-h"><h2>준비 상태</h2><div class="right"><button type="button" class="btn sm" id="recheck">다시 점검</button></div></div>
@@ -190,7 +189,7 @@ main{padding:8px 24px 40px}
     const NAMES = { region: '영역 캡처', window: '창 캡처', gif: 'GIF 녹화', mp4: 'MP4 녹화', full: '전체 화면 캡처', last: '직전 영역 캡처' };
     const DEFAULTS = { gif: base + 'Pictures\\CapStudio\\GIF', video: base + 'Videos\\CapStudio', capture: base + 'Pictures\\CapStudio' };
     const st = {
-      version: '0.2.0',
+      version: '0.2.1',
       settings: { afterCapture: 'popup', afterRecord: 'editor', gifFps: 15, mp4Fps: 30, recordAudio: false, recordCursor: true, fixedW: 1280, fixedH: 720, ffmpegPath: '' },
       hotkeys: { region: 'Ctrl+Shift+1', window: 'Ctrl+Shift+2', gif: 'Ctrl+Shift+3', mp4: 'Ctrl+Shift+4', full: 'Ctrl+Shift+5', last: '' },
       folders: { gif: '', video: '', capture: '' },
@@ -240,7 +239,7 @@ main{padding:8px 24px 40px}
       pickFolder: async kind => { st.folders[kind] = 'D:\\CapStudio\\' + kind; return true; },
       clearFolder: async kind => { st.folders[kind] = ''; return true; },
       update: async a => {
-        const u = st.upd = st.upd || { supported: true, online: true, current: '0.2.0', auto: true, proxy: '', status: '', message: '', checkedAt: null, latest: null, hasNew: false, size: 0, phase: 'idle', got: 0, total: 0, staged: null, error: '', busy: null, banner: false, result: null };
+        const u = st.upd = st.upd || { supported: true, online: true, current: '0.2.1', auto: true, proxy: '', status: '', message: '', checkedAt: null, latest: null, hasNew: false, size: 0, phase: 'idle', got: 0, total: 0, staged: null, error: '', busy: null, banner: false, result: null };
         if (a.act === 'check') Object.assign(u, { status: 'ok', checkedAt: new Date().toISOString(), latest: '0.3.0', hasNew: true, size: 75e6, total: 75e6 });
         if (a.act === 'download') { u.phase = 'downloading'; u.got = 0; }
         if (a.act === 'cancel') u.phase = 'idle';
@@ -337,6 +336,7 @@ main{padding:8px 24px 40px}
     if (next) R = next;
     resize(secReady, () => { $('#ffProg').hidden = true; paintReady(); });
     resize($('#sec-ffmpeg'), paintFfmpeg);
+    if (window.parent !== window && window.parent.capStudioExt) window.parent.capStudioExt.ffChanged();
     if (error && !error.cancelled) fail(error);
   }
   if (cs.on) cs.on('ffmpegInstall', m => { if (installing) setProg(m.label, m.p); });
@@ -350,8 +350,6 @@ main{padding:8px 24px 40px}
     resize($('#sec-ffmpeg'), paintFfmpeg);
   }
   $('#recheck').addEventListener('click', e => busy(e.currentTarget, recheck));
-  $('#openEditor').addEventListener('click', () => cs.openWindow('editor'));
-  $('#openLauncher').addEventListener('click', () => cs.openWindow('launcher'));
 
   // ================= 2. 단축키 =================
   const secHot = $('#sec-hotkeys');
@@ -603,8 +601,10 @@ main{padding:8px 24px 40px}
   }
   buildHotkeys(); buildFolders();
   window.settingsTest = { reload };
-  reload().catch(fail);
-  upd.load();
+  const enter = () => { reload().catch(fail); upd.load(); };
+  // 통합 창이 부름: 다시 볼 때 새로 읽고(편집기에서 폴더 등을 바꿨을 수 있음), 떠날 때 단축키 입력 대기를 끝낸다
+  window.csPage = { enter, leave: stopCap, recheck: () => recheck().catch(fail) };
+  enter();
 })();
 </script>
 </body>

@@ -10,7 +10,7 @@
 <script src="common.js"></script>
 <style>
 html{scrollbar-gutter:stable}
-main{padding:8px 24px 32px}
+main{max-width:860px;padding:8px 24px 32px}
 .top{display:flex;align-items:center;gap:6px;height:44px}
 .top h1{font-size:16px}
 .sec{margin:0 -12px;padding:14px 12px 16px;border-top:1px solid var(--border)}
@@ -57,5 +57,14 @@ pre{margin:0;padding:12px;border:1px solid var(--border);border-radius:var(--r-p
   </section>
 </main>
 <script src="bridge-adapter.js"></script><script src="mux.js"></script>
+<script>
+// 통합 창 연결: 고른 파일이 있거나 합성 중이면 끌 때 잃는 작업으로 알린다(mux.js의 video·audio·output·running)
+window.csPage = { hasWork: () => !!(video || audio || output || running) };
+(function () {
+  const ext = window.parent !== window && window.parent.capStudioExt; if (!ext) return;
+  const seen = new MutationObserver(() => ext.reportWork());
+  for (const id of ['video', 'audio', 'output']) seen.observe($(id), { childList: true });
+})();
+</script>
 </body>
 </html>

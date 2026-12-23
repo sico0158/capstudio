@@ -360,10 +360,10 @@ static partial class TestRunner
 
     static async Task<bool> ActiveDiffers(EditorForm f, string selector)
     {
-        await Cdp(f, "DOM.enable"); await Cdp(f, "CSS.enable");
-        var doc = await Cdp(f, "DOM.getDocument");
-        var node = await Cdp(f, "DOM.querySelector", new JsonObject { ["nodeId"] = doc["root"]["nodeId"].GetValue<int>(), ["selector"] = selector });
-        int id = node["nodeId"].GetValue<int>(); if (id == 0) return false;
+        await Cdp(f, "DOM.enable"); await Cdp(f, "CSS.enable"); await Cdp(f, "DOM.getDocument", new JsonObject { ["depth"] = -1, ["pierce"] = true });
+        var find = $"document.querySelector({Q(selector)})"; if (Scope.TryGetValue(f, out var view)) find = $"{FrameOf(view)}.{find}"; // 안쪽 화면 요소는 객체로 찾아 노드 번호를 받는다
+        var obj = (string)(await Cdp(f, "Runtime.evaluate", new JsonObject { ["expression"] = find }))["result"]?["objectId"]; if (obj == null) return false;
+        int id = (await Cdp(f, "DOM.requestNode", new JsonObject { ["objectId"] = obj }))["nodeId"].GetValue<int>(); if (id == 0) return false;
         string read = $"(() => {{ const s = getComputedStyle(document.querySelector({Q(selector)})); return [s.backgroundColor, s.transform, s.boxShadow, s.filter, s.color, s.borderTopColor, s.scale, s.translate].join('|'); }})()";
         var before = Sn(await Js(f, read));
         await Cdp(f, "CSS.forcePseudoState", new JsonObject { ["nodeId"] = id, ["forcedPseudoClasses"] = new JsonArray("active") }); await Wait(400);
@@ -615,22 +615,13 @@ static partial class TestRunner
         App.ToggleLauncher(); bool opened = App.Tray.Launcher != null; await Wait(300); App.ToggleLauncher(); await Wait(200);
         Check("트레이 클릭: 런처 열기 ↔ 닫기", opened && (App.Tray.Launcher == null || App.Tray.Launcher.IsDisposed));
         var menu = string.Join(",", App.Tray.Icon.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Select(i => i.Text));
-        Check("트레이 메뉴: '영상·GIF 편집기'·'실행 창'·'설정'", menu.Contains("GIF 녹화,MP4 녹화,영상·GIF 편집기,실행 창,설정,"), menu);
-
-        // ---- 설정 위 단추: 영상·GIF 편집기 열기 · 실행 창 열기 ----
-        se = await OpenReady("settings");
-        var topBtns = Sn(await Js(se, "[...document.querySelectorAll('.top .right button')].map(b => b.id + ':' + b.textContent.trim()).join('|')"));
-        await Js(se, "document.querySelector('#openEditor').click()"); bool seEd = await Until(() => App.Find("editor") != null, 5000);
-        App.Find("editor")?.Close(); await Wait(200);
-        await Js(se, "document.querySelector('#openLauncher').click()"); bool seLa = await Until(() => App.Tray.Launcher is { IsDisposed: false }, 5000);
-        Check("설정 위 단추: 영상·GIF 편집기 열기 · 실행 창 열기 → 창이 열림", topBtns == "openEditor:영상·GIF 편집기 열기|openLauncher:실행 창 열기" && seEd && seLa, $"{topBtns} 편집기 {seEd} 실행 창 {seLa}");
-        App.Tray.Launcher?.Close(); se.Close(); await Wait(300);
+        Check("트레이 메뉴: '영상·GIF 편집기'·'실행 창'·'앱 설정'", menu.Contains("GIF 녹화,MP4 녹화,영상·GIF 편집기,실행 창,앱 설정,"), menu);
 
         // ---- 첫 실행: 준비 상태(설정) 창을 닫으면 실행 창이 자동으로 열림 ----
         var fr = App.OpenFirstRun(); await Until(() => fr.Ready, 30000);
         bool laBefore = App.Tray.Launcher is { IsDisposed: false };
         fr.Close(); bool laAuto = await Until(() => App.Tray.Launcher is { IsDisposed: false }, 5000);
-        Check("첫 실행: 설정 창 닫으면 실행 창 자동 열림", fr.Page == "settings" && !laBefore && laAuto, $"닫기 전 {laBefore} 닫은 뒤 {laAuto}");
+        Check("첫 실행: 앱 설정 화면만 보고 닫으면 실행 창 자동 열림", fr.Tab == "settings" && !laBefore && laAuto, $"닫기 전 {laBefore} 닫은 뒤 {laAuto}");
         App.Tray.Launcher?.Close(); await Wait(200);
     }
 
@@ -747,16 +738,25 @@ static partial class TestRunner
         string r1; using (Busy.Enter("시험")) r1 = Updates.Hold(); Check("변환 중이면 교체를 시작하지 않음", r1 == "변환 중" && !Updates.Applying, r1);
         var img = Path.Combine(Store.DataDir, "pin.png"); using (var b = PatternForm.Make(300, 200)) b.Save(img, System.Drawing.Imaging.ImageFormat.Png);
         var an = await OpenReady("annotate", img); var r2 = Updates.Hold(); an.Close();
-        var mu = await OpenReady("mux"); var r3 = Updates.Hold(); mu.Close(); await Until(() => App.Find("mux") == null && App.Find("annotate") == null, 5000);
+        await Until(() => App.Find("annotate") == null, 5000);
+        var mu = await OpenReady("mux"); var r3 = Updates.Hold(); Updates.Release(); // 고른 파일이 없으면 막지 않음
+        Dialogs.TestAnswers.Enqueue(img); await Js(mu, "document.getElementById('videoBtn').click()"); await Until(() => mu.Work != null, 5000); var r3b = Updates.Hold();
+        mu.Close(); await Until(() => App.Find("editor") == null, 5000);
+        var ed = await OpenReady("editor"); var e1 = Updates.Hold(); Updates.Release(); await LoadSample(ed); await Until(() => ed.Work != null, 5000); var e2 = Updates.Hold();
+        await Js(ed, "removeScene(0)"); await Until(() => ed.Work == null, 5000); var e3 = Updates.Hold(); Updates.Release(); ed.Close(); await Until(() => App.Find("editor") == null, 5000);
+        Check("통합 창: 영상도 고른 파일도 없으면 막지 않고, 영상을 불러왔거나 합성 파일을 골랐으면 그 이름으로 막음", r3 == null && r3b == "오디오 합성 작업 있음" && e1 == null && e2 == "편집 중인 영상 있음" && e3 == null && !Updates.Applying, $"{r3} · {r3b} · {e1} · {e2} · {e3}");
         App.Pin(PatternForm.Make(300, 200), null); var r4 = Updates.Hold(); foreach (var p in PinForm.Open.ToArray()) p.Close();
-        Check("캡처 편집·오디오 합성 창, 핀 고정이 있으면 그 이름으로 막음", r2 == "캡처 편집 창 열림" && r3 == "오디오 합성 창 열림" && r4 == "핀 고정 1개 열림" && !Updates.Applying, $"{r2} · {r3} · {r4}");
+        Check("캡처 편집 창, 핀 고정이 있으면 그 이름으로 막음", r2 == "캡처 편집 창 열림" && r4 == "핀 고정 1개 열림" && !Updates.Applying, $"{r2} · {r4}");
 
         // 교체를 시작하면 새 작업을 받지 않고, 시작하지 못하면 다시 받음
         var se = await OpenReady("settings"); var r5 = Updates.Hold();
         App.StartCapture("full", 0); App.StartRecord("gif"); App.Pin(PatternForm.Make(30, 20), null);
         var open = Try(() => App.OpenWindow("editor", null)); var enter = Try(() => Busy.Enter("시험").Dispose());
-        Check("적용 중: 캡처·녹화·핀·편집기·변환을 시작하지 않음(설정 창은 막지 않음)", r5 == null && Updates.Applying && !App.Capturing && RecordReady.Current == null && PinForm.Open.Count == 0 && open.Contains("업데이트 적용 중") && enter.Contains("업데이트 적용 중"), $"{r5} · {open} · {enter}");
-        Updates.Release(); Check("교체를 시작하지 못하면 다시 작업할 수 있음", !Updates.Applying && Try(() => Busy.Enter("시험").Dispose()) == "ok" && Updates.Reason() == null);
+        Check("적용 중: 캡처·녹화·핀·편집기·변환을 시작하지 않음(앱 설정 화면은 막지 않음)", r5 == null && Updates.Applying && !App.Capturing && RecordReady.Current == null && PinForm.Open.Count == 0 && open.Contains("업데이트 적용 중") && enter.Contains("업데이트 적용 중"), $"{r5} · {open} · {enter}");
+        bool locked = B(await JsIn(se, null, "__until(() => document.querySelector('.app').inert, 3000)".Replace("__until", FrameOf("settings") + ".__until")));
+        Updates.Release(); await Wait(200); bool free = !B(await JsIn(se, null, "document.querySelector('.app').inert"));
+        Check("적용 중에는 통합 창 조작을 막고, 시작하지 못하면 풀림", locked && free, $"{locked} {free}");
+        Check("교체를 시작하지 못하면 다시 작업할 수 있음", !Updates.Applying && Try(() => Busy.Enter("시험").Dispose()) == "ok" && Updates.Reason() == null);
         Toast.CloseCurrent(); se.Close();
         Check("다시 켤 때 인자: 데이터 폴더를 지키고 시험·창 인자는 뺌", Program.RestartArgs() is var ra && ra.Contains("--data") && !ra.Contains("--test") && !ra.Contains("--open") && !ra.Contains("--minimized"), string.Join(" ", Program.RestartArgs()));
     }

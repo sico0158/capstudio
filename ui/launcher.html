@@ -69,7 +69,7 @@ body::after{content:"";position:fixed;inset:0;border:1px solid var(--border);poi
     <span class="name">CapStudio</span>
     <span class="ver num" id="ver"></span>
     <button type="button" class="btn sm ghost" id="openSettings">
-      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>설정
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>앱 설정
     </button>
   </header>
   <div class="upd" id="update" role="status" hidden></div>
@@ -127,7 +127,7 @@ body::after{content:"";position:fixed;inset:0;border:1px solid var(--border);poi
   'use strict';
   // 개발 확인용 대역의 업데이트 상태: 주소 끝 #new · #down · #ready · #busy · #fail
   function demoUpdate() {
-    const s = { supported: true, online: true, current: '0.2.0', latest: '0.3.0', hasNew: true, size: 75e6, phase: 'idle', got: 31e6, total: 75e6, staged: '0.3.0', banner: false, error: '', busy: null, result: null };
+    const s = { supported: true, online: true, current: '0.2.1', latest: '0.3.0', hasNew: true, size: 75e6, phase: 'idle', got: 31e6, total: 75e6, staged: '0.3.0', banner: false, error: '', busy: null, result: null };
     const h = location.hash.slice(1);
     if (h === 'new') s.banner = true;
     else if (h === 'down') s.phase = 'downloading';
@@ -143,7 +143,7 @@ body::after{content:"";position:fixed;inset:0;border:1px solid var(--border);poi
     const ago = min => stamp(new Date(Date.now() - min * 60000));
     const dir = 'C:\\Users\\user\\Pictures\\CapStudio\\';
     const sample = {
-      version: '0.2.0',
+      version: '0.2.1',
       settings: { fixedW: 1280, fixedH: 720 },
       hotkeys: [
         { id: 'region', name: '영역 캡처', value: 'Ctrl+Shift+1', ok: true, error: '' },

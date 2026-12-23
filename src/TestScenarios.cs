@@ -323,6 +323,14 @@ static partial class TestRunner
         Check("설치 뒤 임시 파일 없음 · 작업 중 표시 해제", !Directory.GetFiles(Store.BinDir, "*.part").Any() && !Directory.GetFiles(Store.BinDir, "*.new").Any() && !Busy.IsBusy, string.Join(",", Directory.GetFiles(Store.BinDir).Select(Path.GetFileName)));
         var g2 = await Js(f, "(async () => { $('convert').click(); const done = await __cycle(120000); return { done, status: $('status').textContent, msg: $('message').textContent }; })()");
         Check("설치 직후 FFmpeg 경로로 변환", B(g2["done"]) && Sn(g2["status"]).StartsWith("완료") && Calls("exportGifFfmpeg") == 1, g2);
+
+        // ---- 앱 설정에서 설치를 시작하고 편집 화면으로 돌아온 뒤 끝남: 편집기도 바로 앎(창 초점이 안 바뀌어도) ----
+        File.Delete(FfmpegService.LocalExe); await Js(f, "capStudioExt.refreshFf()"); bool gone = !B(await Js(f, "capStudioExt.state().ffOk"));
+        App.OpenWindow("settings", null); await Until(() => f.Tab == "settings", 5000); await Wait(800);
+        bool began = B(await JsIn(f, "settings", "(async () => { for (let i = 0; i < 80 && !document.querySelector('#ffInstall'); i++) await new Promise(r => setTimeout(r, 100)); const b = document.querySelector('#ffInstall'); if (!b) return false; b.click(); return true; })()"));
+        await JsIn(f, null, "document.querySelector('.side .nav[data-tab=editor]').click()"); await Until(() => f.Tab == "editor", 3000); bool early = B(await JsIn(f, null, "capStudioExt.state().ffOk"));
+        bool knows = false; for (int i = 0; i < 300 && !knows; i++) { knows = B(await JsIn(f, null, "capStudioExt.state().ffOk")); if (!knows) await Wait(100); }
+        Check("앱 설정에서 시작한 FFmpeg 설치가 편집 화면에서 끝나도 편집기가 바로 앎", gone && began && !early && knows && File.Exists(FfmpegService.LocalExe), $"없음 {gone} 시작 {began} 돌아온 때 {early} 끝난 뒤 {knows}");
     }
 
     /// <summary>실제 주소에서 받아 고정해 둔 해시와 맞는지 확인(네트워크 필요, 약 115MB)</summary>

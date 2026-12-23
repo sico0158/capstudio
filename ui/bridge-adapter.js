@@ -4,7 +4,9 @@
 // WebView2 밖(일반 브라우저)에서 열면 아무것도 만들지 않아 원본처럼 브라우저 방식으로 동작한다.
 (function () {
   'use strict';
-  const wv = window.chrome && window.chrome.webview;
+  // 통합 창 안에 든 화면(오디오 합성·앱 설정, iframe)은 바깥 편집기 화면의 연결을 같이 쓴다. 프로그램이 보내는 알림은 바깥 화면에만 오기 때문
+  const outer = (() => { try { return window.parent !== window && window.parent.capStudio ? window.parent : null; } catch (e) { return null; } })();
+  const wv = outer ? outer.chrome.webview : window.chrome && window.chrome.webview;
   // 편집기 첫 그리기 가림(editor-cui.css html:not(.cs-ready))을 푼다. 화면 끝 스크립트가 다 돈 뒤라 배치가 실패해도 가려진 채 남지 않고,
   // 일반 브라우저로 열어도 풀리게 아래 return보다 앞에 둔다. 풀기 직전에 새 스타일을 계산해 둬야(offsetWidth) 옛 색에서 바뀌는 전환이 안 보인다
   const reveal = () => requestAnimationFrame(() => { if (document.body) void document.body.offsetWidth; document.documentElement.classList.add('cs-ready'); });
@@ -75,7 +77,7 @@
     mux: a => call('mux', a),
     showOutput: file => call('showOutput', { file }),
     openExportFile: file => call('openExportFile', { file }),
-    onProgress: cb => on('muxProgress', m => cb(m.line)),
+    onProgress: cb => on('muxProgress', m => { if ((m.view === 'mux') === !!outer) cb(m.line); }), // 편집기 MP4 저장과 오디오 합성의 진행 줄이 섞이지 않게
   });
 
   // ---- 새 기능 ----
@@ -115,11 +117,14 @@
     ffmpegInfo: () => call('ffmpegInfo'),
     update: a => call('update', a), // { act: state·check·download·cancel·later·ack·settings·file·apply, auto, proxy } → 업데이트 상태
     notify: name => wv.postMessage({ t: 'event', name }),
+    viewChanged: name => wv.postMessage({ t: 'view', name }), // 통합 창에서 지금 보이는 화면
+    workChanged: name => wv.postMessage({ t: 'work', name: name || null }), // 끄면 잃는 작업 이름(업데이트가 다시 시작을 막는 이유)
     log: msg => call('log', { msg: String(msg) }).catch(() => {}),
   });
 
   window.addEventListener('error', e => { window.capStudio.log('오류 ' + e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno); });
   window.addEventListener('unhandledrejection', e => { window.capStudio.log('처리 안 된 거절 ' + (e.reason && e.reason.message || e.reason)); });
+  if (outer) return; // 창의 준비 신호는 바깥 화면이 보낸다
   // 준비 신호는 글꼴·그림을 기다리지 않는다(인터넷이 막힌 PC에서 창이 늦게 뜨지 않게)
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => wv.postMessage({ t: 'ready' })); else wv.postMessage({ t: 'ready' });
 })();

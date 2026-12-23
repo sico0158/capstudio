@@ -1,6 +1,7 @@
 // CapStudio 편집기 추가 기능. 원본 editor.html은 그대로 두고, 이 파일이 화면에 버튼을 넣고 원본 함수에 연결한다.
 //  1) 녹화가 끝난 영상 받기(loadVideo)   2) 영상 영역 자르기(자유·16:9·1:1)   3) 타임라인 중간 구간 삭제
 //  4) FFmpeg 2-pass GIF(5MB·10MB 프리셋, FFmpeg가 없으면 원본 인코더)   5) 변환 뒤 파일 복사·폴더 열기
+//  6) 오디오 합성(mux.html)·앱 설정(settings.html)을 새 창 없이 이 창의 화면으로(iframe). 편집 화면은 숨기기만 해서 편집 상태가 그대로 남는다
 // 원본 스크립트의 전역(scenes, activeScene, file, busy, rotation, flipped, v, $ …)을 이름으로 그대로 쓴다.
 (function () {
   'use strict';
@@ -60,11 +61,69 @@
   const logo = document.querySelector('.logo'); if (logo) logo.innerHTML = 'Cap <b>Studio</b>';
   const side = document.querySelector('.side');
   if (side) {
-    const add = (text, fn) => { const b = el('button', { className: 'nav', type: 'button', textContent: text }); b.onclick = fn; side.append(b); };
+    const add = (text, fn) => { const b = el('button', { className: 'nav', type: 'button', textContent: text }); b.onclick = fn; side.append(b); return b; };
     add('📸 캡처·녹화', () => cs.openWindow('launcher'));
-    add('🎧 오디오 합성', () => cs.openWindow('mux'));
-    add('🛠 프로그램 설정', () => cs.openWindow('settings'));
+    add('🎧 오디오 합성', () => openPage('mux')).dataset.tab = 'csMux';
+    add('🛠 앱 설정', () => openPage('settings')).dataset.tab = 'csSettings';
   }
+
+  // ---------- 6) 오디오 합성·앱 설정 화면 ----------
+  // 원본 탭과 같은 방식(.nav·.section의 active)이라 원본 탭을 누르면 이 화면도 같이 내려간다. 화면은 처음 볼 때 한 번만 만들고 계속 둔다
+  const PAGES = { mux: { id: 'csMux', title: '오디오 합성' }, settings: { id: 'csSettings', title: '앱 설정' } };
+  const NAV_VIEW = { csMux: 'mux', csSettings: 'settings' };
+  const inner = name => { const f = $(PAGES[name].id).firstChild; return (f && f.contentWindow && f.contentWindow.csPage) || null; };
+  for (const name in PAGES) document.querySelector('.main').append(el('section', { className: 'section cs-page', id: PAGES[name].id }));
+  let view = 'editor';
+  function openPage(name) {
+    const box = $(PAGES[name].id), nav = side.querySelector(`[data-tab="${PAGES[name].id}"]`);
+    if (box.classList.contains('active')) return;
+    document.querySelectorAll('.nav,.section').forEach(x => x.classList.remove('active'));
+    nav.classList.add('active'); box.classList.add('active');
+    if (!box.firstChild) box.append(el('iframe', { src: name + '.html', title: PAGES[name].title }));
+  }
+  // 어떤 길로 바뀌었든(메뉴 누르기, 원본의 showEditor·Ctrl+S, 프로그램 요청) 메뉴 단추의 click이 지나가므로 여기 한 곳에서 맞춘다
+  function syncView() {
+    const nav = side.querySelector('.nav.active'); if (!nav) return;
+    const next = NAV_VIEW[nav.dataset.tab] || nav.dataset.tab, was = view; if (next === was) return;
+    view = next;
+    if (PAGES[was]) {
+      const p = inner(was); if (p && p.leave) p.leave();
+      if (document.activeElement && document.activeElement.tagName === 'IFRAME') { document.activeElement.blur(); window.focus(); } // 숨은 화면에 초점이 남으면 편집기 단축키가 안 듣는다
+    }
+    if (PAGES[next]) {
+      // 안 보이는 화면에서 소리가 나거나 재생 위치가 흘러가지 않게 멈춘다. 내보내는 중에는 재생이 곧 녹화라 건드리지 않는다
+      if (!busy) { if (allPreview) stopAllPreview(); else v.pause(); }
+      const p = inner(next); if (p && p.enter) p.enter(); // 처음 만드는 중이면 화면이 스스로 불러온다
+    } else if (PAGES[was]) {
+      // 앱 설정에서 바꿨을 수 있는 것: FFmpeg 설치·경로, 저장 폴더
+      if (!ff.installing && !busy) refreshFf();
+      window.gifStudioDesktop.getExportFolders().then(d => { $('gifExportFolder').value = d.gif || ''; $('videoExportFolder').value = d.video || ''; }).catch(() => { });
+    }
+    cs.viewChanged(view);
+  }
+  if (side) side.addEventListener('click', syncView);
+  function showView(name) {
+    if (PAGES[name]) side.querySelector(`[data-tab="${PAGES[name].id}"]`).click();
+    else if (PAGES[view]) showEditor();
+  }
+  // 내보내는 동안 원본이 왼쪽 메뉴를 전부 막는다. 트레이로 들어온 안쪽 화면에서는 진행 상황과 취소 단추가 있는 편집 화면으로 돌아갈 수 있게 한다
+  addEventListener('click', e => { if (busy && PAGES[view] && e.isTrusted && e.target.closest('.side [data-tab="editor"]')) { e.preventDefault(); e.stopImmediatePropagation(); showView('editor'); } }, true);
+  cs.on('showView', m => showView(m.name));
+  cs.on('applying', m => { document.querySelector('.app').inert = !!m.on; });
+  // 이 화면이 보이는 동안 메뉴 단추에 초점이 있어도 편집기 단축키(실행 취소·프로젝트 저장)가 안 보이는 편집 내용을 바꾸지 않게 한다
+  addEventListener('keydown', e => { if (PAGES[view] && (e.ctrlKey || e.metaKey) && ['z', 'y', 's'].includes(e.key.toLowerCase())) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+
+  // 끄면 잃는 작업: 불러온 씬, 불러오는 중인 녹화 영상, 오디오 합성에서 고른 파일
+  let loading = 0, importing = 0;
+  function reportWork() {
+    const m = inner('mux');
+    cs.workChanged([scenes.length || loading ? '편집 중인 영상 있음' : '', m && m.hasWork() ? '오디오 합성 작업 있음' : '', importing ? '프로젝트 가져오는 중' : ''].filter(Boolean).join(' · '));
+  }
+  { // 백업 가져오기는 프로젝트를 하나씩 저장한다. 도중에 꺼지면 일부만 남는다
+    const pick = $('projectBackupFile'), original = pick.onchange;
+    pick.onchange = async e => { importing++; reportWork(); try { await original.call(pick, e); } finally { importing--; reportWork(); } };
+  }
+  new MutationObserver(reportWork).observe($('sceneList'), { childList: true });
 
   function fold(node, on, display) {
     if (!node) return;
@@ -81,6 +140,8 @@
 
   // ---------- FFmpeg 상태 ----------
   const ff = { ok: false, where: '', installing: false };
+  // 앱 설정에서 설치가 끝났을 때. 내보내는 중이면 끝난 뒤에 다시 읽는다
+  function ffChanged() { if (busy) setTimeout(ffChanged, 500); else if (!ff.installing) refreshFf(); }
   async function refreshFf() {
     try { const r = await cs.ffmpegInfo(); ff.ok = !!r.ok; ff.where = r.where || ''; } catch (e) { ff.ok = false; }
     renderFf();
@@ -122,6 +183,7 @@
       try { await cs.installFfmpeg(); } catch (e) { if (!e.cancelled) fail = e.message; }
       off(); ff.installing = false; fold(bar, false);
       await refreshFf();
+      if (view === 'settings') { const p = inner('settings'); if (p && p.recheck) p.recheck(); }
       if (fail) $('csFfState').textContent = 'FFmpeg 설치 실패: ' + fail;
     };
   }
@@ -148,6 +210,7 @@
   // ---------- 1) 녹화가 끝난 영상 받기 ----------
   async function waitIdle() { for (let i = 0; i < 600 && busy; i++) await new Promise(r => setTimeout(r, 100)); }
   async function loadFromProgram(m) {
+    loading++; reportWork();
     try {
       await waitIdle();
       if (allPreview) stopAllPreview(false);
@@ -160,6 +223,7 @@
       if (m.kind === 'gif') $('gifTab').click(); else if (m.kind === 'mp4') $('videoTab').click();
       cs.notify('videoLoaded');
     } catch (e) { say('녹화 영상을 불러오지 못했습니다: ' + e.message); cs.notify('videoLoadFailed'); }
+    finally { loading--; reportWork(); }
   }
   cs.on('loadVideo', loadFromProgram);
 
@@ -499,6 +563,7 @@
 
   // ---------- 시험·창 사이 연결용 ----------
   window.capStudioExt = {
+    reportWork, ffChanged, view: () => view,
     mapCrop, resizeBox, fitRatio, refreshFf, runFfmpegGif, loadFromProgram,
     startCrop, endCrop, applyCrop, resetCrop, setCropBox: b => { crop.box = b; layoutCrop(); }, cropState: () => ({ on: crop.on, box: crop.box, ratio: crop.ratio }),
     setCut: (a, b) => { cut.a = a; cut.b = b; syncCutButtons(); }, applyCut, clearCut,
@@ -507,4 +572,6 @@
 
   refreshFf().then(() => { syncCropButtons(); syncCutButtons(); });
   addEventListener('focus', () => { if (!ff.installing && !busy) refreshFf(); });
+  // 트레이·실행 창에서 바로 연 첫 화면(editor.html#settings). 첫 그리기 가림이 풀리기 전이라 편집 화면이 먼저 보이지 않는다
+  if (PAGES[location.hash.slice(1)]) showView(location.hash.slice(1)); else cs.viewChanged(view);
 })();

@@ -44,7 +44,9 @@ class Bridge : IDisposable
     readonly Dictionary<string, string> frames = new();           // 프레임 묶음 id → 폴더
     public Bridge(EditorForm f) { form = f; }
     public void Emit(JsonObject msg) => form.Post(msg);
-    void Progress(string line) => Emit(new JsonObject { ["t"] = "muxProgress", ["line"] = line.Length > 500 ? line[^500..] : line });
+    void Progress(string line) => Progress(line, "editor");
+    // 편집기와 오디오 합성이 한 창에 있어 진행 줄이 섞이지 않게 어느 화면 것인지 붙인다(bridge-adapter.js onProgress)
+    void Progress(string line, string view) => Emit(new JsonObject { ["t"] = "muxProgress", ["view"] = view, ["line"] = line.Length > 500 ? line[^500..] : line });
 
     public void Dispose()
     {
@@ -104,7 +106,7 @@ class Bridge : IDisposable
                     if ((kind == "gif" && ext != ".gif") || (kind == "video" && ext != ".mp4" && ext != ".webm")) throw new BridgeError("파일 형식이 올바르지 않습니다.");
                     var folder = Store.Folders()[kind];
                     if (string.IsNullOrEmpty(folder)) return new JsonObject { ["configured"] = false };
-                    if (!Directory.Exists(folder)) throw new BridgeError("저장 폴더가 존재하지 않습니다. 설정에서 저장 경로를 다시 지정하세요.");
+                    if (!Directory.Exists(folder)) throw new BridgeError("저장 폴더가 존재하지 않습니다. 앱 설정 > 저장 폴더에서 다시 지정하세요.");
                     if (body.Count < 1) throw new BridgeError("저장할 파일 데이터가 없습니다.");
                     var name = PathGuard.SafeName(filename, ext);
                     for (int i = 0; i < 10000; i++)
@@ -149,7 +151,7 @@ class Bridge : IDisposable
                     using var busy = Busy.Enter("오디오 합성");
                     var r = await FfmpegService.RunAsync(new[] { "-hide_banner", "-y", "-i", video, "-ss", Num(n), "-i", audio,
                         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af", "atempo=" + Num(rate), "-c:a", "aac", "-b:a", "192k",
-                        "-shortest", "-movflags", "+faststart", output }, Progress);
+                        "-shortest", "-movflags", "+faststart", output }, line => Progress(line, "mux"));
                     return new JsonObject { ["ok"] = r.Ok, ["detail"] = FfmpegService.Tail(r.Detail, 2500), ["output"] = r.Ok ? output : null };
                 }
             case "showOutput":
@@ -181,7 +183,9 @@ class Bridge : IDisposable
             case "suspendHotkeys": App.Tray?.SuspendHotkeys(B(a, "on")); return true;
             case "installFfmpeg":
                 {
-                    var id = "ffmpeg-install"; var cts = NewJob(id);
+                    var id = "ffmpeg-install";
+                    if (jobs.ContainsKey(id)) throw new BridgeError("FFmpeg를 이미 설치하는 중입니다."); // 편집기와 앱 설정이 한 창이라 양쪽에서 누를 수 있다
+                    var cts = NewJob(id);
                     try
                     {
                         using var busy = Busy.Enter("FFmpeg 다운로드");
@@ -283,7 +287,7 @@ class Bridge : IDisposable
         var safe = PathGuard.SafeName(filename, ".mp4");
         if (!string.IsNullOrEmpty(folder))
         {
-            if (!Directory.Exists(folder)) throw new BridgeError("영상 저장 폴더가 존재하지 않습니다. 설정에서 저장 경로를 다시 지정하세요.");
+            if (!Directory.Exists(folder)) throw new BridgeError("영상 저장 폴더가 존재하지 않습니다. 앱 설정 > 저장 폴더에서 다시 지정하세요.");
             return Store.UniquePath(folder, safe);
         }
         return Dialogs.SaveFile(form, safe, "MP4|*.mp4");
