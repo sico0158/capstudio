@@ -42,12 +42,14 @@ static class Updates
     public static string Reason()
     {
         if (Recorder.Current != null) return "녹화 중";
+        if (GifFloatSession.Current != null || GifFloatSession.Starting) return "GIF 녹화 준비 중";
         if (RecordReady.Current != null || RecordReady.Starting) return "녹화 준비 중";
         if (App.Capturing) return "캡처 중";
         if (Busy.IsBusy) return "변환 중";
         // 통합 창은 앱 설정에서 [다시 시작]을 누르는 창이기도 하다. 열려 있는 것만으로 막지 않고, 끄면 잃는 작업이 있을 때만 막는다
         if (App.Find("editor") is { } ed && (ed.Work ?? (ed.Ready ? null : "영상·GIF 편집기 여는 중")) is { } work) return work;
         if (App.Find("annotate") != null) return "캡처 편집 창 열림";
+        if (App.Find("watermark") != null) return "로고 설정 창 열림";
         if (PinForm.Open.Count > 0) return $"핀 고정 {PinForm.Open.Count}개 열림";
         if (Busy.OtherBusy()) return "다른 CapStudio 작업 중";
         return null;

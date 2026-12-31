@@ -37,6 +37,13 @@ static class W
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+    [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public int type; [FieldOffset(8)] public ushort vk; [FieldOffset(12)] public uint flags; } // 64비트 INPUT(키보드)
+    [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] i, int size);
+    /// <summary>창을 앞으로 가져올 권한을 얻는다. Windows는 마지막 입력을 낸 프로그램에만 허락하고, WM_HOTKEY 없이 받은 눌림에는 이 권한이 없다.
+    /// 아무 일도 안 하는 키(0xE8)를 쓴다. PrintScreen을 삼키면 앞 프로그램에는 Alt만 눌렀다 뗀 것으로 보여 메뉴가 열리는데, 그것도 막는다</summary>
+    public static void AllowForeground() => SendInput(2, new[] { new INPUT { type = 1, vk = 0xE8 }, new INPUT { type = 1, vk = 0xE8, flags = 2 } }, 40);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber(); // 클립보드 내용이 바뀔 때마다 커진다(누가 바꿨든)
+    [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT p, uint flags);
     [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr mon, int type, out uint x, out uint y);

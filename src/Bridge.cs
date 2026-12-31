@@ -32,6 +32,30 @@ static class Dialogs
         if (!string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir)) d.InitialDirectory = initialDir;
         return d.ShowDialog(owner) == DialogResult.OK ? d.FileName : null;
     }
+    /// <summary>시스템 폰트 선택 대화상자. 시험에서는 "가족|크기|bold|italic" 형식 답을 받는다</summary>
+    public static (string family, int size, bool bold, bool italic)? PickFont(IWin32Window owner, string family, int size, bool bold, bool italic)
+    {
+        if (Test(out var a))
+        {
+            if (string.IsNullOrWhiteSpace(a)) return null;
+            var p = a.Split('|');
+            string f = p.Length > 0 && p[0].Length > 0 ? p[0] : family;
+            int sz = p.Length > 1 && int.TryParse(p[1], out var n) ? Math.Clamp(n, 6, 200) : size;
+            bool bd = p.Length > 2 ? p[2] == "1" || p[2].Equals("true", StringComparison.OrdinalIgnoreCase) : bold;
+            bool it = p.Length > 3 ? p[3] == "1" || p[3].Equals("true", StringComparison.OrdinalIgnoreCase) : italic;
+            return (f, sz, bd, it);
+        }
+        var style = (bold ? FontStyle.Bold : FontStyle.Regular) | (italic ? FontStyle.Italic : FontStyle.Regular);
+        Font init = null;
+        try { init = new Font(string.IsNullOrWhiteSpace(family) ? Ui.FontName : family, Math.Clamp(size, 6, 200), style, GraphicsUnit.Point); }
+        catch { init = new Font(Ui.FontName, Math.Clamp(size, 6, 200), FontStyle.Regular, GraphicsUnit.Point); }
+        using (init)
+        using (var d = new FontDialog { Font = init, ShowColor = false, ShowEffects = false, MinSize = 6, MaxSize = 200 })
+        {
+            if (d.ShowDialog(owner) != DialogResult.OK || d.Font == null) return null;
+            return (d.Font.FontFamily.Name, Math.Clamp((int)Math.Round(d.Font.SizeInPoints), 6, 200), d.Font.Bold, d.Font.Italic);
+        }
+    }
 }
 
 /// <summary>화면 → 프로그램 호출 처리. 원본 GIF Studio의 window.gifStudioDesktop 16개 메서드(main.cjs)와 새 window.capStudio 메서드를 같이 받는다.
@@ -52,7 +76,7 @@ class Bridge : IDisposable
     {
         foreach (var c in jobs.Values) { try { c.Cancel(); } catch { } }
         foreach (var d in restored.Concat(frames.Values)) { try { Directory.Delete(d, true); } catch { } }
-        restored.Clear(); frames.Clear();
+        restored.Clear(); frames.Clear(); DropPreview();
     }
 
     static string S(JsonNode n, string key) => n?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
@@ -136,10 +160,11 @@ class Bridge : IDisposable
             case "saveMp4WithAudio": return await SaveMp4WithAudio(a, body);
             case "saveAllMp4WithAudio": return await SaveAllMp4WithAudio(a, body);
             case "pickVideo": return Dialogs.OpenFile(form, "MP4 영상|*.mp4");
-            case "pickAudio": return Dialogs.OpenFile(form, "오디오 또는 원본 영상|*.mp4;*.m4a;*.mp3;*.wav;*.aac;*.webm;*.mov;*.mkv");
-            case "chooseOutput": return Dialogs.SaveFile(form, "GIF_Studio_오디오포함.mp4", "MP4|*.mp4");
+            case "pickAudio": return Dialogs.OpenFile(form, "오디오 또는 원본 영상|" + string.Join(";", MuxService.AudioExts.Select(x => "*" + x)));
+            case "chooseOutput": return Dialogs.SaveFile(form, S(a, "name") is { Length: > 0 } outName ? PathGuard.SafeName(outName, ".mp4") : "GIF_Studio_오디오포함.mp4", "MP4|*.mp4", S(a, "dir"));
             case "mux":
                 {
+                    if (a?["clips"] is JsonArray clips) return await MuxClips(a, clips); // 새 화면(조각·삽입 시점·원본 처리). 아래는 원본 계약(offset·speed) 그대로
                     string video = S(a, "video"), audio = S(a, "audio"), output = S(a, "output");
                     if (string.IsNullOrEmpty(video) || string.IsNullOrEmpty(audio) || string.IsNullOrEmpty(output)) throw new BridgeError("파일을 선택해 주세요.");
                     if (!File.Exists(video) || !File.Exists(audio)) throw new BridgeError("입력 파일을 찾을 수 없습니다.");
@@ -152,6 +177,7 @@ class Bridge : IDisposable
                     var r = await FfmpegService.RunAsync(new[] { "-hide_banner", "-y", "-i", video, "-ss", Num(n), "-i", audio,
                         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af", "atempo=" + Num(rate), "-c:a", "aac", "-b:a", "192k",
                         "-shortest", "-movflags", "+faststart", output }, line => Progress(line, "mux"));
+                    if (r.Ok) Store.AddRecent("video", output);
                     return new JsonObject { ["ok"] = r.Ok, ["detail"] = FfmpegService.Tail(r.Detail, 2500), ["output"] = r.Ok ? output : null };
                 }
             case "showOutput":
@@ -159,9 +185,16 @@ class Bridge : IDisposable
                 {
                     var file = S(a, "file");
                     if (string.IsNullOrEmpty(file) || (!File.Exists(file) && !Directory.Exists(file))) return false;
-                    // 폴더는 그 안을 열고, 파일은 그 파일을 선택한 채로 연다
-                    if (!Program.TestMode) Process.Start(new ProcessStartInfo("explorer.exe", (Directory.Exists(file) ? "\"" : "/select,\"") + file + "\"") { UseShellExecute = false });
-                    return true;
+                    Explorer.Show(file); return true;
+                }
+            case "openFolder": // 저장 폴더 열기: 아직 없으면 만들고, 쓸 수 없는 폴더면 대신 저장하는 앱 폴더를 열고 알린다(strict면 오류: 편집기는 대신 저장하지 않음)
+                {
+                    var kind = S(a, "kind");
+                    if (Array.IndexOf(Store.FolderKinds, kind) < 0) throw new BridgeError("잘못된 저장 경로 종류입니다.");
+                    Store.ForgetWritable(Store.WantedFolder(kind)); // 그사이 지웠거나 다시 꽂은 드라이브일 수 있어 기억한 결과를 쓰지 않는다
+                    var dir = Store.FolderFor(kind, out bool fallback);
+                    if (fallback && B(a, "strict")) throw new BridgeError("연결된 폴더를 사용할 수 없습니다.");
+                    Explorer.Show(dir); return new JsonObject { ["path"] = dir, ["fallback"] = fallback };
                 }
             case "openExportFile":
             case "openPath":
@@ -172,6 +205,36 @@ class Bridge : IDisposable
                     if (!PathGuard.HasExt(file, ".gif", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".mp4", ".webm", ".mkv", ".mov", ".avi", ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac")) throw new BridgeError("이 형식의 파일은 열 수 없습니다.");
                     if (!Program.TestMode) Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
                     return true;
+                }
+
+            // ================= 오디오 합성 화면(mux.html) =================
+            case "mediaInfo":
+                {
+                    var file = MediaArg(a); var p = await MuxService.Probe(file);
+                    return new JsonObject { ["path"] = file, ["name"] = Path.GetFileName(file), ["url"] = form.MediaUrl(file), ["duration"] = p.Duration, ["width"] = p.Width, ["height"] = p.Height, ["hasVideo"] = p.HasVideo, ["hasAudio"] = p.HasAudio, ["exact"] = p.Exact };
+                }
+            case "mediaPeaks":
+                {
+                    var file = MediaArg(a); return await Job("peaks-" + (S(a, "slot") ?? "audio"), async stop =>
+                    {
+                        var sw = Stopwatch.StartNew(); var (peaks, seconds) = await MuxService.Peaks(file, stop);
+                        return new JsonObject { ["peaks"] = Convert.ToBase64String(peaks), ["duration"] = seconds, ["ms"] = sw.ElapsedMilliseconds };
+                    });
+                }
+            case "audioPreview":
+                {
+                    var file = MediaArg(a); return await Job("audio-preview", async stop =>
+                    {
+                        // 폴더는 일마다 따로 둔다: 취소하면 FFmpeg가 꺼진 뒤에 자기 것을 지운다
+                        DropPreview(); var dir = Path.Combine(Store.WorkDir, "mux-" + Guid.NewGuid().ToString("N")[..8]); Program.TempDirs.Add(dir);
+                        try { var wav = await MuxService.PreviewWav(file, D(a, "duration", 0), dir, stop); stop.ThrowIfCancellationRequested(); previewDir = dir; return new JsonObject { ["url"] = form.MediaUrl(wav) }; }
+                        catch { try { Directory.Delete(dir, true); } catch { } throw; }
+                    });
+                }
+            case "muxTarget": // 저장 위치를 따로 정하지 않았을 때 저장될 자리(영상 저장 폴더)
+                {
+                    // output: 고른 자리에 이미 저장했으면 그 옆의 겹치지 않는 이름
+                    var o = S(a, "output") is { Length: > 0 } want ? Store.UniquePath(Path.GetDirectoryName(want), Path.GetFileName(want)) : MuxTarget(S(a, "video")); return new JsonObject { ["output"] = o, ["folder"] = Path.GetDirectoryName(o), ["name"] = Path.GetFileName(o) };
                 }
 
             // ================= 새 capStudio =================
@@ -196,6 +259,7 @@ class Bridge : IDisposable
                 }
             case "cancelJob": { var id = S(a, "id"); if (id != null && jobs.TryGetValue(id, out var c)) c.Cancel(); return true; }
             case "startCapture": App.FromPage(form, () => App.StartCapture(S(a, "mode") ?? "region", (int)D(a, "delay", 0))); return true;
+            case "recapture": await App.Recapture(form, B(a, "unsaved")); return true;
             case "startRecord": App.FromPage(form, () => App.StartRecord(S(a, "kind") == "mp4" ? "mp4" : "gif")); return true;
             case "openWindow":
                 {
@@ -220,8 +284,9 @@ class Bridge : IDisposable
             case "copyText": Clip.SetText(S(a, "text") ?? ""); return true;
             case "copyImageToClipboard":
                 {
-                    using var bmp = Imaging.FromBytes(body); Clip.SetImage(bmp, body.ToArray()); return true;
+                    using var bmp = Imaging.FromBytes(body); Clip.SetImage(bmp, body.ToArray()); Clip.Own(form); return true;
                 }
+            case "autoCopyImage": return await Clip.Auto(form, body);
             case "pinImage":
                 {
                     var bmp = Imaging.FromBytes(body); App.Pin(bmp, null); return true;
@@ -269,9 +334,107 @@ class Bridge : IDisposable
                     if (!string.IsNullOrEmpty(p)) { Store.S.ffmpegPath = p; Store.Save(); }
                     return await App.Readiness();
                 }
+            // ================= 로고·글자 워터마크 설정(watermark.html) =================
+            case "getWatermark":
+                {
+                    var j = Store.S.gifWatermark.ToJson();
+                    j["enabled"] = Store.S.gifWatermarkOn;
+                    return j;
+                }
+            case "saveWatermark":
+                {
+                    var next = WatermarkSettings.FromJson(a, Store.S.gifWatermark);
+                    Store.S.gifWatermark = next;
+                    if (a?["enabled"] is JsonValue ev && ev.TryGetValue<bool>(out var on)) Store.S.gifWatermarkOn = on;
+                    Store.Save();
+                    GifFloatSession.Current?.OnWatermarkChanged();
+                    var res = Store.S.gifWatermark.ToJson();
+                    res["enabled"] = Store.S.gifWatermarkOn;
+                    return res;
+                }
+            case "previewWatermark":
+                {
+                    int w = Math.Clamp((int)D(a, "width", 640), 16, 3840);
+                    int h = Math.Clamp((int)D(a, "height", 480), 16, 3840);
+                    var draft = WatermarkSettings.FromJson(a?["watermark"] ?? a, Store.S.gifWatermark);
+                    var (png, missing, ms) = await Task.Run(() => WatermarkRenderer.RenderPreviewPng(new Size(w, h), draft));
+                    return new JsonObject
+                    {
+                        ["dataUrl"] = "data:image/png;base64," + Convert.ToBase64String(png),
+                        ["logoMissing"] = missing,
+                        ["renderMs"] = ms,
+                    };
+                }
+            case "pickLogoFile":
+                return Dialogs.OpenFile(form, "이미지 파일|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|모든 파일|*.*");
+            case "pickWatermarkFont":
+                {
+                    var picked = Dialogs.PickFont(form,
+                        S(a, "fontFamily") ?? Store.S.gifWatermark.fontFamily,
+                        (int)D(a, "fontSize", Store.S.gifWatermark.fontSize),
+                        B(a, "fontBold", Store.S.gifWatermark.fontBold),
+                        B(a, "fontItalic", Store.S.gifWatermark.fontItalic));
+                    if (picked == null) return null;
+                    return new JsonObject
+                    {
+                        ["fontFamily"] = picked.Value.family,
+                        ["fontSize"] = picked.Value.size,
+                        ["fontBold"] = picked.Value.bold,
+                        ["fontItalic"] = picked.Value.italic,
+                    };
+                }
             case "log": Log.Info($"{form.Page}: {S(a, "msg")}"); return true;
         }
         throw new BridgeError("알 수 없는 요청: " + method);
+    }
+
+    string previewDir;
+    void DropPreview() { if (previewDir == null) return; try { Directory.Delete(previewDir, true); } catch { } previewDir = null; }
+    static string MediaArg(JsonNode a)
+    {
+        var file = S(a, "path");
+        if (string.IsNullOrEmpty(file) || !File.Exists(file)) throw new BridgeError("파일을 찾을 수 없습니다.");
+        if (!PathGuard.HasExt(file, MuxService.AudioExts)) throw new BridgeError("지원하지 않는 파일 형식입니다.");
+        if (FfmpegService.Find() == null) throw new BridgeError("FFmpeg 실행 파일을 찾지 못했습니다.");
+        return Path.GetFullPath(file);
+    }
+    /// <summary>같은 이름의 앞선 일을 취소하고 새로 한다(파일을 연달아 바꿀 때)</summary>
+    async Task<JsonNode> Job(string id, Func<CancellationToken, Task<JsonNode>> work)
+    {
+        var cts = NewJob(id);
+        try { return await work(cts.Token); }
+        finally { if (jobs.TryGetValue(id, out var now) && now == cts) jobs.Remove(id); }
+    }
+    static string MuxTarget(string video)
+    {
+        if (string.IsNullOrEmpty(video)) throw new BridgeError("파일을 선택해 주세요.");
+        return Store.UniquePath(Store.VideoFolder(), PathGuard.SafeName(Path.GetFileNameWithoutExtension(video) + "_audio.mp4", ".mp4"));
+    }
+
+    /// <summary>오디오 합성: 자른 조각을 정한 시점에 놓고 원본 소리를 섞기·구간 교체·음소거로 처리한다. 인자 { video, clips: [{ audio, start, end, at, volume, fadeIn, fadeOut }], mode, origVolume, output, unique }.
+    /// output이 없으면 영상 저장 폴더에, unique면 같은 이름을 덮어쓰지 않고 번호를 붙여 저장한다</summary>
+    async Task<JsonNode> MuxClips(JsonNode a, JsonArray clips)
+    {
+        string video = S(a, "video"), output = S(a, "output");
+        if (string.IsNullOrEmpty(video)) throw new BridgeError("파일을 선택해 주세요.");
+        var job = new MuxJob { Video = video, Mode = S(a, "mode") ?? "mix", OrigVolume = D(a, "origVolume", 1) };
+        foreach (var c in clips) job.Clips.Add(new MuxClip { Path = S(c, "audio"), Start = D(c, "start"), End = D(c, "end"), At = D(c, "at"), Volume = D(c, "volume", 1), FadeIn = D(c, "fadeIn", 0), FadeOut = D(c, "fadeOut", 0) });
+        if (!File.Exists(video) || job.Clips.Any(c => !File.Exists(c.Path))) throw new BridgeError("입력 파일을 찾을 수 없습니다.");
+        bool asked = !string.IsNullOrEmpty(output);
+        if (asked && !PathGuard.HasExt(output, ".mp4")) throw new BridgeError("출력 파일은 MP4여야 합니다.");
+        if (asked && !Directory.Exists(Path.GetDirectoryName(output))) throw new BridgeError("저장 폴더가 존재하지 않습니다.");
+        if (!asked) output = MuxTarget(video); else if (B(a, "unique")) output = Store.UniquePath(Path.GetDirectoryName(output), Path.GetFileName(output));
+        PathGuard.NoOverwrite(output, job.Clips.Select(c => c.Path).Append(video).ToArray());
+        return await Job("mux", async stop =>
+        {
+            using var busy = Busy.Enter("오디오 합성"); var sw = Stopwatch.StartNew();
+            var p = await MuxService.Probe(video); if (!p.HasVideo) throw new BridgeError("영상이 없는 파일입니다.");
+            job.Duration = p.Duration; job.HasAudio = p.HasAudio; job.Mono = p.Mono; MuxService.Normalize(job);
+            foreach (var same in job.Clips.GroupBy(c => c.Path)) { var q = await MuxService.Probe(same.Key); if (!q.HasAudio) throw new BridgeError("소리가 없는 파일입니다."); foreach (var c in same) { c.Mono = q.Mono; c.Exact = q.Exact; } }
+            var (r, saved) = await MuxService.Run(job, output, asked && !B(a, "unique"), line => Progress(line, "mux"), stop);
+            if (r.Ok) Store.AddRecent("video", saved);
+            return new JsonObject { ["ok"] = r.Ok, ["detail"] = FfmpegService.Tail(r.Detail, 2500), ["output"] = r.Ok ? saved : null, ["mode"] = job.Mode, ["duration"] = job.Duration, ["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 2) };
+        });
     }
 
     CancellationTokenSource NewJob(string id)
@@ -445,6 +608,18 @@ class Bridge : IDisposable
     }
 }
 
+/// <summary>Windows 탐색기로 폴더 보여 주기</summary>
+static class Explorer
+{
+    public static string Last; // 시험용: 시험 중에는 탐색기를 켜지 않고 적어만 둔다
+    /// <summary>폴더는 그 안을 열고, 파일은 그 파일을 선택한 채로 연다</summary>
+    public static void Show(string path)
+    {
+        Last = path; if (Program.TestMode) return;
+        Process.Start(new ProcessStartInfo("explorer.exe", (Directory.Exists(path) ? "\"" : "/select,\"") + path + "\"") { UseShellExecute = false });
+    }
+}
+
 /// <summary>클립보드. 잠겨 있으면 몇 번 다시 시도한다</summary>
 static class Clip
 {
@@ -466,11 +641,49 @@ static class Clip
         Last = $"image:{img.Width}x{img.Height}"; if (Dry) return;
         var d = PngData(img, png, out var flat); using (flat) Try(() => Clipboard.SetDataObject(d, true));
     }
-    public static DataObject PngData(Bitmap img, byte[] png, out Bitmap flat)
+    // ---- 편집 창 자동 복사: 편집 뒤에 다른 곳에서 복사한 것이 있으면 덮지 않는다 ----
+    static int edits;
+    /// <summary>편집이 하나 끝났을 때의 클립보드 번호를 적어 둔다. 넣을 때 번호가 그대로여야 넣는다. late(창을 벗어나며 확정된 텍스트)는 마지막으로 글자를 친 때의 번호를 쓴다</summary>
+    public static void Edited(EditorForm f, bool late = false) { f.ClipSeq = late && f.ClipTyped != 0 ? f.ClipTyped : W.GetClipboardSequenceNumber(); f.ClipEdit = ++edits; }
+    public static void Typed(EditorForm f) => f.ClipTyped = W.GetClipboardSequenceNumber();
+    /// <summary>이 창이 직접 [복사]했다: 복사하는 사이에 끝낸 이 창의 편집은 이어서 넣어도 된다. 다른 창의 앞선 편집은 덮지 않게 그대로 둔다</summary>
+    public static void Own(EditorForm f) { if (!Dry && Mine()) f.ClipSeq = f.ClipTyped = W.GetClipboardSequenceNumber(); }
+    public static int AutoSet, AutoSkip; public static double AutoUiMs; public static string LastAuto = ""; // 시험용: 넣은 횟수, 안 덮은 횟수, 화면 스레드를 쓴 시간
+    /// <summary>합성한 그림을 넣는다. 그림 풀기는 다른 스레드에서 하고(큰 그림도 창과 키 입력이 안 멈춤), 클립보드에 넣는 것만 화면 스레드에서 한다. 덮으면 안 되는 상황이면 false</summary>
+    public static async Task<bool> Auto(EditorForm f, ArraySegment<byte> body)
+    {
+        if (body.Count < 8) throw new BridgeError("그림 데이터가 없습니다.");
+        int no = f.ClipEdit;
+        var (d, flat, size) = await Task.Run(() =>
+        {
+            var png = body.ToArray(); using var img = Image.FromStream(new MemoryStream(png)); var o = PngData(img, png, out var fl, slim: true); return (o, fl, img.Size);
+        });
+        using (flat)
+        {
+            LastAuto = $"image:{size.Width}x{size.Height}"; if (Dry) { AutoSet++; return true; }
+            for (int i = 0; ; i++)
+            {
+                uint before = W.GetClipboardSequenceNumber();
+                if (before != f.ClipSeq) { AutoSkip++; Log.Info("자동 복사 안 함: 편집 뒤 클립보드가 바뀜"); return false; }
+                var sw = System.Diagnostics.Stopwatch.StartNew(); bool ok = false;
+                try { Clipboard.SetDataObject(d, true, 0, 0); ok = true; }
+                catch (System.Runtime.InteropServices.ExternalException) when (i < 25) { } // 다른 프로그램이 클립보드를 쓰는 중
+                catch (System.Runtime.InteropServices.ExternalException) { throw new BridgeError("클립보드 자동 복사 실패"); }
+                finally { AutoUiMs = sw.Elapsed.TotalMilliseconds; if (ok || Mine()) Moved(f, no, before, W.GetClipboardSequenceNumber()); }
+                if (ok) { AutoSet++; if (Program.TestMode) Log.Info($"자동 복사 들어감 {size.Width}x{size.Height}"); return true; }
+                await Task.Delay(40);
+            }
+        }
+    }
+    static bool Mine() { W.GetWindowThreadProcessId(W.GetClipboardOwner(), out var pid); return pid == Environment.ProcessId; }
+    // 자동 복사가 올린 번호는 '다른 곳에서 복사함'으로 세지 않는다: 이 창과, 이 그림보다 나중에 편집한 다른 편집 창의 번호를 같이 옮긴다
+    static void Moved(EditorForm f, int no, uint before, uint after) { foreach (var o in EditorForm.Open) { if (o.ClipSeq == before && (o == f || o.ClipEdit > no)) o.ClipSeq = after; if (o == f && o.ClipTyped == before) o.ClipTyped = after; } }
+    /// <summary>slim: .NET 프로그램끼리만 쓰는 중복 형식(System.Drawing.Bitmap)을 빼고 PNG와 비트맵만 넣는다. 그 형식은 그림을 한 번 더 압축해 5120×1440에서 약 0.4초 동안 프로그램을 멈춘다</summary>
+    public static DataObject PngData(Image img, byte[] png, out Bitmap flat, bool slim = false)
     {
         flat = new Bitmap(img.Width, img.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-        using (var g = Graphics.FromImage(flat)) { g.Clear(Color.White); g.DrawImage(img, new Rectangle(Point.Empty, img.Size)); }
-        var d = new DataObject(); d.SetImage(flat); d.SetData("PNG", false, new MemoryStream(png)); return d;
+        using (var g = Graphics.FromImage(flat)) { g.Clear(Color.White); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor; g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half; g.DrawImage(img, new Rectangle(Point.Empty, img.Size)); }
+        var d = new DataObject(); if (slim) d.SetData(DataFormats.Bitmap, false, flat); else d.SetImage(flat); d.SetData("PNG", false, new MemoryStream(png)); return d;
     }
     public static void SetText(string t) { Last = "text:" + t; if (!Dry) Try(() => { if (string.IsNullOrEmpty(t)) Clipboard.Clear(); else Clipboard.SetText(t); }); }
     /// <summary>파일 자체를 복사한다(CF_HDROP). 메신저·문서에 Ctrl+V로 바로 첨부된다</summary>

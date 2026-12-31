@@ -108,7 +108,7 @@ static partial class TestRunner
     }
     static async Task<(int purple, int total)> PurplePixels(EditorForm f, string shotPath)
     {
-        var masks = await Js(f, "[...document.querySelectorAll('video,canvas,img,.thumb,.source-thumb,#drop,.sw')].filter(e => e.getClientRects().length).map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(x => x * devicePixelRatio); })");
+        var masks = await Js(f, "[...document.querySelectorAll('video,canvas,img,.thumb,.source-thumb,#drop,.sw')].filter(e => e.getClientRects().length).map(e => { const r = e.getBoundingClientRect(), o = window.frameElement ? frameElement.getBoundingClientRect() : { left: 0, top: 0 }; return [r.left + o.left, r.top + o.top, r.right + o.left, r.bottom + o.top].map(x => x * devicePixelRatio); })");
         var rects = masks.AsArray().Select(m => RectangleF.FromLTRB((float)m[0].GetValue<double>() - 2, (float)m[1].GetValue<double>() - 2, (float)m[2].GetValue<double>() + 2, (float)m[3].GetValue<double>() + 2)).ToList();
         using var b = new Bitmap(shotPath); int n = 0, tot = 0;
         for (int y = 0; y < b.Height; y += 2) for (int x = 0; x < b.Width; x += 2)

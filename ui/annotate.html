@@ -92,9 +92,10 @@ body{display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit
   <div class="grp">
     <button type="button" class="btn sm ghost icon" id="undo" data-tt="되돌리기 (Ctrl+Z)" aria-label="되돌리기" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5L3.5 9.5 8 14"/><path d="M3.5 9.5h11a5.5 5.5 0 0 1 0 11H11"/></svg></button>
     <button type="button" class="btn sm ghost icon" id="redo" data-tt="다시 실행 (Ctrl+Y)" aria-label="다시 실행" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5l4.5 4.5L16 14"/><path d="M20.5 9.5h-11a5.5 5.5 0 0 0 0 11H13"/></svg></button>
-    <button type="button" class="btn sm ghost num" id="zoom" data-tt="화면 맞춤" aria-label="화면 맞춤">100%</button><span class="info" data-tip="휠로 확대·축소, Space를 누른 채 드래그하거나 가운데 버튼으로 이동. 배율을 누르면 화면에 맞춤"></span>
+    <button type="button" class="btn sm ghost num" id="zoom" data-tt="화면 맞춤" aria-label="화면 맞춤">100%</button><span class="info" data-tip="휠로 확대·축소, 우클릭·가운데 버튼·Space 드래그로 이동. 배율을 누르면 화면에 맞춤"></span>
   </div>
   <div class="grp right">
+    <button type="button" class="btn sm" id="recapture">새 캡처</button>
     <button type="button" class="btn sm primary" id="copy" data-tt="Ctrl+C" disabled>복사</button>
     <button type="button" class="btn sm" id="save" data-tt="Ctrl+S" disabled>저장</button>
     <button type="button" class="btn sm" id="saveAs" disabled>다른 이름으로 저장</button>

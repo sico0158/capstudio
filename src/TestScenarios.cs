@@ -147,21 +147,21 @@ static partial class TestRunner
         var again = await Js(f, "(async () => { await __until(() => history.length >= 2, 15000); const items = await projectTransaction('readonly', s => s.getAll()); return { hist: history.length, db: (await dbReadAll()).length, projects: items.length, folders: await window.gifStudioDesktop.getExportFolders(), rows: document.querySelectorAll('#historyList .history-item').length }; })()");
         Check("기능7 다시 열어도 히스토리·프로젝트·저장 폴더 유지", Dn(again["hist"]) == 2 && Dn(again["db"]) == 2 && Dn(again["projects"]) == 1 && Dn(again["rows"]) == 2 && Sn(again["folders"]["gif"]) == gifDir, again);
 
-        // ---- MP4 오디오 합성 창(mux.html): pickVideo · pickAudio · chooseOutput · mux · onProgress · showOutput · openExportFile ----
+        // ---- 오디오 합성 화면(mux.html): pickVideo · pickAudio · chooseOutput · mux · onProgress · showOutput · openExportFile ----
         var m = await OpenReady("mux");
         var muxOut = Path.Combine(videoDir, "mux-out.mp4");
         Dialogs.TestAnswers.Enqueue(mp4Out); Dialogs.TestAnswers.Enqueue(sample); Dialogs.TestAnswers.Enqueue(muxOut);
         var mux = await Js(m, """
-            (async () => { $('probe').click(); await __until(() => $('status').textContent !== '' && /연결/.test($('status').textContent), 15000); const st = $('status').textContent;
-              $('videoBtn').click(); await __until(() => $('video').textContent !== '선택 안 됨', 5000);
-              $('audioBtn').click(); await __until(() => $('audio').textContent !== '선택 안 됨', 5000);
-              $('saveBtn').click(); await __until(() => $('output').textContent !== '선택 안 됨', 5000);
+            (async () => { const $ = id => document.getElementById(id), S = csPage.state; await __until(() => /연결/.test($('status').textContent), 15000); const st = $('status').textContent;
+              $('videoBtn').click(); await __until(() => S().video, 8000);
+              $('audioBtn').click(); await __until(() => S().audio && S().audio.peaks, 8000);
+              $('saveBtn').click(); await __until(() => S().out, 5000);
               const ready = !$('run').disabled; $('run').click(); await __until(() => /완료: |실패: |오류: /.test($('log').textContent), 90000);
-              const log = $('log').textContent;
-              return { st, ready, ok: /완료: /.test(log), lines: log.split('\n').length, tail: log.slice(-160), showHidden: $('show').hidden, show: await window.gifStudioDesktop.showOutput(output), open: await window.gifStudioDesktop.openExportFile(output), none: await window.gifStudioDesktop.showOutput('Z:/없는/파일.mp4') }; })()
+              const log = $('log').textContent, output = S().result;
+              return { st, ready, ok: /완료: /.test(log), lines: log.split('\n').length, tail: log.slice(-160), showHidden: !$('doneFold').classList.contains('on'), show: await window.gifStudioDesktop.showOutput(output), open: await window.gifStudioDesktop.openExportFile(output), none: await window.gifStudioDesktop.showOutput('Z:/없는/파일.mp4') }; })()
             """);
         var muxStreams = File.Exists(muxOut) ? await StreamsOf(muxOut) : "";
-        Check("오디오 합성 창: pickVideo·pickAudio·chooseOutput·mux", B(mux["ready"]) && B(mux["ok"]) && muxStreams.Contains("Audio:") && Sn(mux["st"]) == "연결됨", $"{mux["tail"]} · {muxStreams}");
+        Check("오디오 합성 창: pickVideo·pickAudio·chooseOutput·mux", B(mux["ready"]) && B(mux["ok"]) && muxStreams.Contains("Audio:") && Sn(mux["st"]).StartsWith("FFmpeg 연결됨"), $"{mux["tail"]} · {muxStreams}");
         Check("onProgress: 진행 줄 수신", Dn(mux["lines"]) >= 4, $"{mux["lines"]}줄");
         Check("showOutput·openExportFile", B(mux["show"]) && B(mux["open"]) && !B(mux["none"]) && !B(mux["showHidden"]), mux);
         await Shot(m, "mux");

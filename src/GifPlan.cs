@@ -11,8 +11,12 @@ class GifJob
     public double Speed = 1;
     public int[] Crop;             // 원본 픽셀 x,y,w,h (없으면 null)
     public int Width = 640;        // 출력 가로
+    public int Height;             // 출력 세로(0이면 비율 유지 -1)
     public int Fps = 15;
     public string Dither = "sierra2_4a";
+    public int MaxColors = 256;    // 팔레트 최대 색상 수(2~256)
+    public string StatsMode = "diff"; // diff · single · full
+    public int BayerScale = -1;    // bayer 디더링 시 0~5 (-1이면 생략)
     public bool Loop = true;
     public double TargetMb;        // 0이면 맞추지 않음
     public string Output;
@@ -23,7 +27,25 @@ static class GifPlan
 {
     static string N(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
     public static readonly string[] Dithers = { "sierra2_4a", "floyd_steinberg", "bayer", "none" };
+    public static readonly string[] StatsModes = { "diff", "single", "full" };
     public const int MinWidth = 120, MinFps = 4, MaxRetries = 2;
+
+    /// <summary>품질 3단계(high/medium/low)를 팔레트 색상 수·디더링·통계 모드로 매핑한다</summary>
+    public static void ApplyQuality(GifJob j, string quality)
+    {
+        switch (quality)
+        {
+            case "low":
+                j.MaxColors = 64; j.Dither = "bayer"; j.BayerScale = 5; j.StatsMode = "single";
+                break;
+            case "medium":
+                j.MaxColors = 128; j.Dither = "bayer"; j.BayerScale = 3; j.StatsMode = "diff";
+                break;
+            default:
+                j.MaxColors = 256; j.Dither = "sierra2_4a"; j.BayerScale = -1; j.StatsMode = "diff";
+                break;
+        }
+    }
 
     public static void Validate(GifJob j)
     {
@@ -31,8 +53,12 @@ static class GifPlan
         if (j.Source != null && (!(j.Start >= 0) || !(j.End > j.Start) || j.End - j.Start > 86400)) throw new Exception("영상 구간이 올바르지 않습니다.");
         if (!(j.Speed >= 0.25 && j.Speed <= 4)) throw new Exception("배속은 0.25~4 사이여야 합니다.");
         if (j.Width < 16 || j.Width > 7680) throw new Exception("가로 크기가 올바르지 않습니다.");
+        if (j.Height != 0 && (j.Height < 16 || j.Height > 7680)) throw new Exception("세로 크기가 올바르지 않습니다.");
         if (j.Fps < 1 || j.Fps > 60) throw new Exception("FPS는 1~60 사이여야 합니다.");
         if (Array.IndexOf(Dithers, j.Dither) < 0) throw new Exception("디더링 값이 올바르지 않습니다.");
+        if (j.MaxColors < 2 || j.MaxColors > 256) throw new Exception("팔레트 색상 수가 올바르지 않습니다.");
+        if (Array.IndexOf(StatsModes, j.StatsMode ?? "diff") < 0) throw new Exception("팔레트 통계 모드가 올바르지 않습니다.");
+        if (j.BayerScale != -1 && (j.BayerScale < 0 || j.BayerScale > 5)) throw new Exception("Bayer 단계가 올바르지 않습니다.");
         if (j.Crop != null && (j.Crop.Length != 4 || j.Crop[0] < 0 || j.Crop[1] < 0 || j.Crop[2] < 2 || j.Crop[3] < 2)) throw new Exception("자르기 영역이 올바르지 않습니다.");
         if (j.TargetMb < 0 || j.TargetMb > 1000) throw new Exception("목표 용량이 올바르지 않습니다.");
     }
@@ -48,7 +74,8 @@ static class GifPlan
             if (j.Crop != null) f.Add($"crop={j.Crop[2]}:{j.Crop[3]}:{j.Crop[0]}:{j.Crop[1]}");
         }
         else if (fps != j.Fps) f.Add("fps=" + fps);
-        f.Add($"scale={width}:-1:flags=lanczos");
+        int height = j.Height > 0 ? (j.Width > 0 && width != j.Width ? Math.Max(16, (int)Math.Round(j.Height * (width / (double)j.Width) / 2) * 2) : j.Height) : -1;
+        f.Add($"scale={width}:{height}:flags=lanczos");
         return string.Join(",", f);
     }
 
@@ -63,14 +90,17 @@ static class GifPlan
     public static List<string> Pass1(GifJob j, int width, int fps, string palette)
     {
         var a = Input(j);
-        a.AddRange(new[] { "-vf", Chain(j, width, fps) + ",palettegen=stats_mode=diff", "-frames:v", "1", "-update", "1", palette });
+        string stats = j.StatsMode ?? "diff";
+        string gen = j.MaxColors == 256 ? $"palettegen=stats_mode={stats}" : $"palettegen=max_colors={j.MaxColors}:stats_mode={stats}";
+        a.AddRange(new[] { "-vf", Chain(j, width, fps) + "," + gen, "-frames:v", "1", "-update", "1", palette });
         return a;
     }
     /// <summary>2차: 팔레트를 써서 GIF 쓰기</summary>
     public static List<string> Pass2(GifJob j, int width, int fps, string palette, string output)
     {
         var a = Input(j);
-        a.AddRange(new[] { "-i", palette, "-lavfi", $"[0:v]{Chain(j, width, fps)}[x];[x][1:v]paletteuse=dither={j.Dither}:diff_mode=rectangle", "-loop", j.Loop ? "0" : "-1", "-f", "gif", output });
+        string dither = j.Dither == "bayer" && j.BayerScale >= 0 ? $"bayer:bayer_scale={j.BayerScale}" : j.Dither;
+        a.AddRange(new[] { "-i", palette, "-lavfi", $"[0:v]{Chain(j, width, fps)}[x];[x][1:v]paletteuse=dither={dither}:diff_mode=rectangle", "-loop", j.Loop ? "0" : "-1", "-f", "gif", output });
         return a;
     }
 

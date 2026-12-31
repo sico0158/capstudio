@@ -31,16 +31,22 @@ static class Hotkey
         }
         return vk != 0 && mod != 0;
     }
+    public static string ModText(uint mod)
+    {
+        var l = new List<string>(); if ((mod & MOD_CTRL) != 0) l.Add("Ctrl"); if ((mod & MOD_ALT) != 0) l.Add("Alt"); if ((mod & MOD_SHIFT) != 0) l.Add("Shift"); if ((mod & MOD_WIN) != 0) l.Add("Win");
+        return l.Count == 0 ? "보조 키 없음" : string.Join("+", l);
+    }
 }
 
 /// <summary>WM_HOTKEY를 받는 숨은 창</summary>
 class HotkeyWindow : NativeWindow, IDisposable
 {
-    public event Action<int> Pressed;
+    public const int FROM_HOOK = 0x8001; // PrintKeyHook이 보내는 눌림(WM_APP+1)
+    public event Action<int, bool> Pressed; // (번호, 키 입력에서 직접 받았는지)
     public HotkeyWindow() { CreateHandle(new CreateParams()); }
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == 0x0312) { try { Pressed?.Invoke(m.WParam.ToInt32()); } catch (Exception e) { Log.Error("단축키", e); } }
+        if (m.Msg is 0x0312 or FROM_HOOK) { try { Pressed?.Invoke(m.WParam.ToInt32(), m.Msg == FROM_HOOK); } catch (Exception e) { Log.Error("단축키", e); } }
         base.WndProc(ref m);
     }
     public void Dispose() => DestroyHandle();
@@ -52,6 +58,9 @@ class TrayHost : ApplicationContext
     public readonly NotifyIcon Icon = new();
     public readonly Control Ui = new();           // UI 스레드로 넘기는 용도
     readonly HotkeyWindow hot = new();
+    PrintKeyHook printKey;
+    public bool PrintKeyOn => printKey is { Alive: true };
+    public static Func<bool> TestRegister; // 시험용: 숨은 데스크톱은 단축키 등록을 거부해 결과만 정해 준다
     readonly Dictionary<string, (bool ok, string error)> hotState = new();
     readonly System.Windows.Forms.Timer idle = new() { Interval = 4000 };
     EventWaitHandle showSignal, quitSignal; Thread showThread; volatile bool quitting;
@@ -122,15 +131,15 @@ class TrayHost : ApplicationContext
     {
         if (on == HotkeysSuspended) return;
         HotkeysSuspended = on;
-        if (on) { for (int i = 0; i < Settings.HotkeyDefs.Length; i++) W.UnregisterHotKey(hot.Handle, i + 1); }
+        if (on) { StopPrintKey(); for (int i = 0; i < Settings.HotkeyDefs.Length; i++) W.UnregisterHotKey(hot.Handle, i + 1); }
         else RegisterHotkeys();
     }
     public void RegisterHotkeys()
     {
-        HotkeysSuspended = false;
+        HotkeysSuspended = false; StopPrintKey();
         for (int i = 0; i < Settings.HotkeyDefs.Length; i++) W.UnregisterHotKey(hot.Handle, i + 1);
         hotState.Clear();
-        var used = new Dictionary<string, string>();
+        var used = new Dictionary<string, string>(); var print = new Dictionary<uint, int>();
         for (int i = 0; i < Settings.HotkeyDefs.Length; i++)
         {
             var (id, name, _) = Settings.HotkeyDefs[i]; var text = Store.S.Hotkey(id);
@@ -140,18 +149,31 @@ class TrayHost : ApplicationContext
             if (used.TryGetValue(norm, out var other)) { hotState[id] = (false, $"'{other}'과 같은 단축키"); continue; }
             used[norm] = name;
             if (Program.NoHotkeys) { hotState[id] = (true, ""); continue; }
-            bool ok = W.RegisterHotKey(hot.Handle, i + 1, mod | Hotkey.MOD_NOREPEAT, vk);
+            bool ok = TestRegister?.Invoke() ?? W.RegisterHotKey(hot.Handle, i + 1, mod | Hotkey.MOD_NOREPEAT, vk);
             hotState[id] = (ok, ok ? "" : "다른 프로그램이 사용 중");
             if (!ok) Log.Info($"단축키 등록 실패 {name} {text}");
+            else if (vk == PrintKeyHook.VK_SNAPSHOT) print[mod] = i + 1;
         }
+        if (print.Count > 0) StartPrintKey(print);
     }
+    /// <summary>PrintScreen 조합은 키 입력에서도 직접 받는다(이유는 PrintKeyHook 머리 주석). 걸지 못하면 RegisterHotKey만으로 동작한다</summary>
+    void StartPrintKey(Dictionary<uint, int> print)
+    {
+        var h = hot.Handle;
+        printKey = new PrintKeyHook(print, n => W.PostMessage(h, HotkeyWindow.FROM_HOOK, new IntPtr(n), IntPtr.Zero),
+            mods => ThreadPool.QueueUserWorkItem(_ => Log.Info("PrintScreen 눌림, 맞는 단축키 없음: " + Hotkey.ModText(mods))));
+        if (printKey.Start()) Log.Info("PrintScreen 직접 받기 켬"); else { Log.Info("PrintScreen 직접 받기 실패"); printKey = null; }
+    }
+    void StopPrintKey() { printKey?.Stop(); printKey = null; }
     public IntPtr HotkeyHandle => hot.Handle;
     public (bool ok, string error) HotkeyState(string id) => hotState.TryGetValue(id, out var v) ? v : (true, "");
 
-    void OnHotkey(int n)
+    void OnHotkey(int n, bool direct)
     {
-        if (n < 1 || n > Settings.HotkeyDefs.Length) return;
+        if (n < 1 || n > Settings.HotkeyDefs.Length || HotkeysSuspended) return;
+        Log.Info($"단축키 눌림 {Settings.HotkeyDefs[n - 1].name}{(direct ? " (직접 받음)" : "")}");
         App.HotkeyAt = Stopwatch.GetTimestamp();
+        if (direct) W.AllowForeground(); // 없으면 오버레이가 Esc를 못 받고 편집 창이 뒤에 뜬다
         switch (Settings.HotkeyDefs[n - 1].id)
         {
             case "region": App.StartCapture("region", 0); break;
@@ -168,7 +190,9 @@ class TrayHost : ApplicationContext
     public void Shutdown()
     {
         if (quitting) return; quitting = true;
+        try { StopPrintKey(); } catch { }
         try { for (int i = 0; i < Settings.HotkeyDefs.Length; i++) W.UnregisterHotKey(hot.Handle, i + 1); } catch { }
+        try { GifFloatSession.Current?.Cancel(); } catch { }
         try { RecordReady.Current?.Cancel(); } catch { }
         try { Recorder.Current?.Cancel(); } catch { }
         FfmpegService.KillAll();
@@ -201,7 +225,15 @@ static class App
     public static void Quit(bool silent = false)
     {
         if (Busy.IsBusy && !Program.TestMode && !silent && MessageBox.Show("변환·녹화 작업이 진행 중입니다. 종료할까요?", "CapStudio", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        if (Quitting) return;
         Quitting = true; // 창마다 다시 묻지 않는다
+        // 편집 창이 있으면 마지막 편집을 클립보드에 넣은 뒤 끈다
+        var edit = EditorForm.Open.Where(f => f.Page == "annotate" && f.Ready).ToArray();
+        if (edit.Length > 0) FlushAndQuit(edit); else QuitNow();
+    }
+    static async void FlushAndQuit(EditorForm[] edit) { try { await Task.WhenAll(edit.Select(f => f.FlushClip(EditorForm.FlushWait))); } catch (Exception e) { Log.Error("끄기 전 자동 복사", e); } QuitNow(); }
+    static void QuitNow()
+    {
         foreach (var f in EditorForm.Open.ToArray()) { try { f.Close(); } catch { } }
         foreach (var p in PinForm.Open.ToArray()) { try { p.Close(); } catch { } }
         Tray?.Shutdown();
@@ -229,7 +261,7 @@ static class App
     public static EditorForm Find(string page) => EditorForm.Open.FirstOrDefault(f => f.Page == page && !f.IsDisposed);
     public static EditorForm OpenWindow(string name, string file)
     {
-        if (name is ("editor" or "mux" or "annotate") && Updating()) throw new BridgeError("업데이트 적용 중입니다.");
+        if (name is ("editor" or "mux" or "annotate" or "watermark") && Updating()) throw new BridgeError("업데이트 적용 중입니다.");
         if (name == "launcher") Updates.Auto(); // 앱 설정은 그 화면이 보일 때(EditorForm.OnTab)
         switch (name)
         {
@@ -289,6 +321,36 @@ static class App
                     f.Show(); if (!Program.TestMode) f.Activate();
                     return f;
                 }
+            case "watermark":
+                {
+                    var existing = Find("watermark");
+                    if (existing != null)
+                    {
+                        if (!Program.TestMode) { if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal; existing.Activate(); }
+                        return existing;
+                    }
+                    var f = new EditorForm("watermark") { Text = "CapStudio · 로고 설정", MinimumSize = new Size(680, 440) };
+                    Rectangle rect;
+                    if (GifFloatSession.Current is { } gs) rect = gs.Rect;
+                    else if (Store.S.gifFloatRect is { Length: 4 } fr) rect = GifFloatSession.NormalizeRect(new Rectangle(fr[0], fr[1], fr[2], fr[3]));
+                    else { var wa = TargetScreen().WorkingArea; rect = new Rectangle(wa.X + (wa.Width - 640) / 2, wa.Y + (wa.Height - 480) / 2, 640, 480); }
+                    string snapDataUrl = "";
+                    try
+                    {
+                        using var snap = ScreenGrab.Grab(rect);
+                        snapDataUrl = "data:image/png;base64," + Convert.ToBase64String(Imaging.ToPng(snap));
+                    }
+                    catch (Exception ex) { Log.Error("워터마크 미리보기 스냅샷", ex); }
+                    f.InitData = new JsonObject
+                    {
+                        ["width"] = rect.Width,
+                        ["height"] = rect.Height,
+                        ["snapshot"] = snapDataUrl,
+                    };
+                    f.PlaceCenter(new Size(780, 596));
+                    f.Show(); if (!Program.TestMode) f.Activate();
+                    return f;
+                }
         }
         throw new BridgeError("알 수 없는 창: " + name);
     }
@@ -306,8 +368,8 @@ static class App
     public static void StartCapture(string mode, int delaySeconds)
     {
         if (Updating()) return;
-        if (RecordReady.Current != null) { Toast.Say("녹화 준비 중에는 캡처하지 않습니다. 녹화 시작이나 취소를 먼저 누르세요."); return; }
-        if (capturing || Recorder.Current != null || RecordReady.Starting) return;
+        if (RecordReady.Current != null || GifFloatSession.Current != null) { Toast.Say("녹화 준비 중에는 캡처하지 않습니다. 녹화 시작이나 취소를 먼저 누르세요."); return; }
+        if (capturing || Recorder.Current != null || RecordReady.Starting || GifFloatSession.Starting) return;
         if (delaySeconds > 0)
         {
             capturing = true;
@@ -345,6 +407,37 @@ static class App
         capturing = false;
     }
 
+    /// <summary>편집 창의 [새 캡처]: 열려 있는 편집 창을 모두 숨기고 영역 캡처를 연다. 취소하면 그대로 다시 보인다.
+    /// 캡처하면 누른 창(f)은 저장하지 않은 편집(unsaved)이 있으면 새 창 뒤에 남기고, 없으면 닫는다</summary>
+    public static async Task Recapture(EditorForm f, bool unsaved)
+    {
+        if (Recorder.Current != null) throw new BridgeError("녹화 중에는 캡처할 수 없습니다.");
+        if (RecordReady.Current != null || RecordReady.Starting || GifFloatSession.Current != null || GifFloatSession.Starting) throw new BridgeError("녹화 준비 중에는 캡처할 수 없습니다.");
+        if (capturing || Updating()) return;
+        capturing = true; // 숨기는 동안 단축키로 캡처가 또 열리지 않게
+        var all = EditorForm.Open.Where(x => x.Page == "annotate" && x != f && x.Visible && x.WindowState != FormWindowState.Minimized).Append(f).ToArray();
+        void Motion(int off) { foreach (var x in all) if (!x.IsDisposed) W.DwmSetWindowAttribute(x.Handle, 3, ref off, 4); } // 사라지는 애니메이션(DWMWA_TRANSITIONS_FORCEDISABLED)이 화면에 찍히지 않게 끈다
+        void Back(bool self) { if (Quitting) return; foreach (var x in all) if (!x.IsDisposed && !x.Visible && (self || x != f)) x.Show(); if (self && !f.IsDisposed && !Program.TestMode) f.Activate(); }
+        try
+        {
+            Motion(1); foreach (var x in all) x.Hide();
+            await Task.Delay(180); Motion(0);
+            if (Quitting) return;
+            var ov = new CaptureOverlay("region");
+            ov.Done += (bmp, rect) =>
+            {
+                capturing = false;
+                Back(bmp == null || unsaved);
+                if (bmp == null) return;
+                try { AfterCapture(bmp, rect); } catch { Back(true); throw; }
+                if (!unsaved && !f.IsDisposed) f.Close(); // 새 창을 연 뒤에 닫는다: 창이 하나도 없으면 화면 부품이 내려가 새 창이 늦게 뜬다
+            };
+            if (!Program.TestMode) W.AllowForeground(); // 창을 숨기면 앞 창 권한을 잃는다. 없으면 오버레이가 Esc를 못 받을 수 있다
+            ov.Start();
+        }
+        catch (Exception e) { capturing = false; Log.Error("새 캡처", e); Back(true); Toast.Say("캡처 실패: " + e.Message); }
+    }
+
     static void AfterCapture(Bitmap bmp, Rectangle rect)
     {
         Store.S.lastRegion = new[] { rect.X, rect.Y, rect.Width, rect.Height }; Store.Save();
@@ -380,9 +473,21 @@ static class App
     // ---------- 녹화 ----------
     public static void StartRecord(string kind)
     {
-        if (capturing || RecordReady.Starting || Updating()) return;
+        if (capturing || RecordReady.Starting || GifFloatSession.Starting || Updating()) return;
         if (Recorder.Current != null) { Recorder.Current.Stop(false); return; } // 녹화 중 같은 단축키 = 중지
-        if (RecordReady.Current is { } ready) { if (ready.Kind == kind) ready.Start(); else ready.SetKind(kind); return; } // 준비 중 같은 단축키 = 녹화 시작
+        if (GifFloatSession.Current is { } gf)
+        {
+            if (kind == "gif") gf.StartRecording();
+            else gf.SwitchToMp4();
+            return;
+        }
+        if (RecordReady.Current is { } ready)
+        {
+            if (ready.Kind == kind) ready.Start();
+            else if (kind == "gif") { var r = ready.Rect; ready.Cancel(); GifFloatSession.Open(r); }
+            else ready.SetKind(kind);
+            return;
+        }
         if (FfmpegService.Find() == null)
         {
             Toast.Say("녹화에는 FFmpeg가 필요합니다. 앱 설정의 준비 상태에서 설치하세요.");
@@ -392,17 +497,21 @@ static class App
         SelectRecordRegion(kind);
     }
 
-    /// <summary>녹화 영역 고르기 → 녹화 준비(바로 찍지 않음). 녹화는 준비 바의 [녹화 시작]·Enter·같은 단축키로 시작한다</summary>
-    public static void SelectRecordRegion(string kind)
+    /// <summary>녹화 영역 고르기 → GIF는 투명 플로팅 프레임(GifFloatSession), MP4는 녹화 준비 바(RecordReady)로 전환한다</summary>
+    public static void SelectRecordRegion(string kind, Action onCancel = null)
     {
-        if (capturing || Recorder.Current != null || RecordReady.Current != null || RecordReady.Starting || Updating()) return;
+        if (capturing || Recorder.Current != null || RecordReady.Current != null || RecordReady.Starting || GifFloatSession.Current != null || GifFloatSession.Starting || Updating()) return;
         capturing = true;
         var ov = new CaptureOverlay("record");
         ov.Done += (bmp, rect) =>
         {
             capturing = false; bmp?.Dispose();
-            if (bmp == null) return;
-            try { RecordReady.Open(kind, rect); }
+            if (bmp == null) { onCancel?.Invoke(); return; }
+            try
+            {
+                if (kind == "gif") GifFloatSession.Open(rect);
+                else RecordReady.Open(kind, rect);
+            }
             catch (Exception e) { Log.Error("녹화 준비", e); Toast.Say("녹화 준비 실패: " + e.Message); }
         };
         try { ov.Start(); }
@@ -419,7 +528,13 @@ static class App
                 var f = OpenWindow("editor", null);
                 f.Work = EditorForm.EditWork; // 화면이 다 불러와 스스로 알리기 전에 업데이트가 창을 닫지 않게
                 var name = (kind == "gif" ? "GIF녹화_" : "녹화_") + Store.Stamp() + ".mp4";
-                f.Post(new JsonObject { ["t"] = "loadVideo", ["url"] = f.MediaUrl(tempMp4), ["name"] = name, ["path"] = tempMp4, ["kind"] = kind });
+                var msg = new JsonObject { ["t"] = "loadVideo", ["url"] = f.MediaUrl(tempMp4), ["name"] = name, ["path"] = tempMp4, ["kind"] = kind };
+                if (kind == "gif" && Store.S.gifResizeOn)
+                {
+                    msg["resizeWidth"] = Store.S.gifResizeW;
+                    msg["resizeHeight"] = Store.S.gifResizeH;
+                }
+                f.Post(msg);
                 Finished?.Invoke("record-editor", tempMp4);
                 return;
             }
@@ -439,9 +554,13 @@ static class App
                     Toast.Say("GIF 변환 중");
                     var job = new GifJob
                     {
-                        Source = tempMp4, Start = 0, End = Math.Max(0.1, await Recorder.DurationOf(tempMp4)), Width = Math.Min(size.Width, 960), Fps = Store.S.gifFps,
+                        Source = tempMp4, Start = 0, End = Math.Max(0.1, await Recorder.DurationOf(tempMp4)),
+                        Width = Store.S.gifResizeOn ? Store.S.gifResizeW : Math.Clamp(size.Width, 16, 3840),
+                        Height = Store.S.gifResizeOn ? Store.S.gifResizeH : 0,
+                        Fps = Store.S.gifFps,
                         Output = Store.UniquePath(Store.GifFolder(), $"GIF녹화_{Store.Stamp()}.gif"),
                     };
+                    GifPlan.ApplyQuality(job, Store.S.gifQuality);
                     gif = (await FfmpegService.ExportGifAsync(job, null, CancellationToken.None)).Output;
                     try { File.Delete(tempMp4); } catch { }
                 }
@@ -534,6 +653,7 @@ static class App
                     s.hotkeys[id] = text; rehook = true;
                 }
         Store.Save();
+        GifFloatSession.Current?.Bar?.RefreshFromStore();
         if (rehook) Tray?.RegisterHotkeys();
     }
 

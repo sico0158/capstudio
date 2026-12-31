@@ -37,6 +37,13 @@ static class Ui
         FontName = regular?.Name ?? "Segoe UI";
     }
     public static Font Font(float px, bool strong = false) => (strong ? medium : regular) is { } fam ? new(fam, px, FontStyle.Regular, GraphicsUnit.Pixel) : new(FontName, px, FontStyle.Regular, GraphicsUnit.Pixel);
+    /// <summary>앱 내장 폰트(Pretendard)에서 이름으로 FontFamily를 찾는다. 없으면 null</summary>
+    public static FontFamily FindFontFamily(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return regular;
+        foreach (var f in fonts.Families) if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return f;
+        return null;
+    }
     public static Button Button(string text, int dpi, Action click, bool primary = false, bool danger = false)
     {
         int padX = Coords.Scale(primary ? 12 : 6, dpi);
@@ -110,6 +117,7 @@ class PinForm : Form
     public void SetZoom(double z, Point anchor)
     {
         z = Math.Clamp(z, 0.2, 5);
+        if ((Math.Abs(z - 1) < Math.Abs(Zoom - 1) || (Zoom - 1) * (z - 1) < 0) && Math.Abs(z - 1) <= 0.025) z = 1;
         double fx = anchor.X / (double)Width, fy = anchor.Y / (double)Height;
         var screenAnchor = new Point(Left + anchor.X, Top + anchor.Y);
         Zoom = z; var s = Sized();
@@ -256,9 +264,7 @@ class Toast : Form
     }
     static void OpenFolder(string path)
     {
-        if (Program.TestMode) return;
-        if (System.IO.File.Exists(path)) Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = false });
-        else if (Directory.Exists(path)) Process.Start(new ProcessStartInfo("explorer.exe", "\"" + path + "\"") { UseShellExecute = false });
+        if (System.IO.File.Exists(path) || Directory.Exists(path)) Explorer.Show(path);
     }
     /// <summary>시험용: 지금 떠 있는 팝업의 버튼을 이름으로 누른다</summary>
     public static bool ClickButton(string text)

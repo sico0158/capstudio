@@ -249,32 +249,32 @@ static partial class TestRunner
         else Check("조용할 때 녹화", false, kind);
         Toast.CloseCurrent();
 
-        // ---- 3) GIF 녹화: 영역을 끌면 바로 시작하지 않고 준비 바 → [녹화 시작] → 일시정지 → 바로 저장 ----
+        // ---- 3) GIF 녹화: 영역을 끌면 바로 시작하지 않고 투명 플로팅 프레임+컨트롤 바 → [녹화] → 일시정지 → 바로 저장 ----
         kind = null; path = null;
         string Names() => string.Join(",", RecordReady.Current?.ButtonNames() ?? Array.Empty<string>());
         App.StartRecord("gif"); var ov = await WaitOverlay();
         Check("녹화 영역 고르기 오버레이", ov != null && ov.Mode == "record");
-        Drag(ov, rect); await Until(() => RecordReady.Current != null, 3000);
-        var rd = RecordReady.Current; await Wait(800);
-        Check("영역 지정 뒤 바로 녹화 안 함: 준비 바(녹화 시작·다시 지정·취소) + 영역 테두리 고정, 바는 영역 밖",
-            rd != null && Recorder.Current == null && !Busy.IsBusy && rd.Kind == "gif" && rd.Rect == rect && rd.FrameVisible && Names() == "녹화 시작,다시 지정,취소" && !rd.Bounds.IntersectsWith(rect),
-            $"{rd?.Rect} [{Names()}] 바 {rd?.Bounds}");
-        if (rd != null) try { using var bm = new Bitmap(rd.Width, rd.Height); rd.DrawToBitmap(bm, new Rectangle(0, 0, rd.Width, rd.Height)); bm.Save(Path.Combine(ShotDir, "record-ready-gif.png")); } catch (Exception e) { Log.Error("준비 바 그림", e); }
+        Drag(ov, rect); await Until(() => GifFloatSession.Current != null, 3000);
+        var gf = GifFloatSession.Current; await Wait(500);
+        Check("영역 지정 뒤 바로 녹화 안 함: GIF 플로팅 프레임+하단 컨트롤 바, 바는 영역 밖",
+            gf != null && RecordReady.Current == null && Recorder.Current == null && !Busy.IsBusy && gf.Rect == rect && gf.Frame.Visible && !gf.Bar.Bounds.IntersectsWith(rect),
+            $"{gf?.Rect} 바 {gf?.Bar?.Bounds}");
+        if (gf != null) try { using var bm = new Bitmap(gf.Bar.Width, gf.Bar.Height); gf.Bar.DrawToBitmap(bm, new Rectangle(0, 0, gf.Bar.Width, gf.Bar.Height)); bm.Save(Path.Combine(ShotDir, "record-ready-gif.png")); } catch (Exception e) { Log.Error("컨트롤 바 그림", e); }
         int gifsBefore = Directory.GetFiles(Store.GifFolder(), "*.gif").Length;
-        bool escOk = rd != null && rd.Key(Keys.Escape); await Wait(300);
-        Check("준비 바 Esc: 취소, 녹화·테두리·파일 없음", escOk && RecordReady.Current == null && Recorder.Current == null && kind == null && !Application.OpenForms.OfType<RegionFrame>().Any() && Directory.GetFiles(Store.GifFolder(), "*.gif").Length == gifsBefore);
-        App.StartRecord("gif"); ov = await WaitOverlay(); Drag(ov, rect); await Until(() => RecordReady.Current != null, 3000);
-        bool againOk = RecordReady.Current?.Press("다시 지정") == true; var ov2 = await WaitOverlay();
-        Check("다시 지정: 준비 바 닫고 영역 고르기 다시", againOk && ov2 != null && ov2.Mode == "record" && RecordReady.Current == null && Recorder.Current == null);
-        Drag(ov2, rect); await Until(() => RecordReady.Current != null, 3000);
+        gf?.Cancel(); await Wait(300);
+        Check("플로팅 취소: 녹화·프레임·파일 없음", GifFloatSession.Current == null && Recorder.Current == null && kind == null && !Application.OpenForms.OfType<GifFrameForm>().Any() && Directory.GetFiles(Store.GifFolder(), "*.gif").Length == gifsBefore);
+        App.StartRecord("gif"); ov = await WaitOverlay(); Drag(ov, rect); await Until(() => GifFloatSession.Current != null, 3000);
+        bool againOk = GifFloatSession.Current?.Bar.PressWaitButton("영역 다시 잡기") == true; var ov2 = await WaitOverlay();
+        Check("영역 다시 잡기: 플로팅 닫고 영역 고르기 다시", againOk && ov2 != null && ov2.Mode == "record" && GifFloatSession.Current == null && Recorder.Current == null);
+        Drag(ov2, rect); await Until(() => GifFloatSession.Current != null, 3000);
         App.StartRecord("mp4"); string mp4Names = Names();
-        Check("준비 중 MP4 단축키: MP4 준비로 바뀌고 소리 단추 표시, 녹화는 아직 안 함", RecordReady.Current?.Kind == "mp4" && Recorder.Current == null && mp4Names == "녹화 시작,소리 켬,다시 지정,취소", mp4Names);
-        App.StartRecord("gif"); bool backGif = RecordReady.Current?.Kind == "gif" && Recorder.Current == null;
-        bool enterOk = RecordReady.Current?.Key(Keys.Enter) == true; await Until(() => Recorder.Current != null, 3000);
+        Check("준비 중 MP4 단축키: MP4 준비 바로 전환·소리 단추 표시, 녹화는 아직 안 함", RecordReady.Current?.Kind == "mp4" && GifFloatSession.Current == null && Recorder.Current == null && mp4Names == "녹화 시작,소리 켬,다시 지정,취소", mp4Names);
+        App.StartRecord("gif"); bool backGif = GifFloatSession.Current != null && RecordReady.Current == null && Recorder.Current == null;
+        bool recStartOk = GifFloatSession.Current?.Bar.PressWaitButton("녹화") == true; await Until(() => Recorder.Current != null, 3000);
         var gr = Recorder.Current;
-        Check("Enter(녹화 시작) 뒤에만 고른 영역으로 GIF 녹화 시작, 준비 바 닫힘", backGif && enterOk && gr != null && gr.Kind == "gif" && gr.Rect == rect && RecordReady.Current == null, gr?.Rect.ToString());
-        await Wait(1500); Bar().Press("일시정지"); double pausedAt = gr.Elapsed.TotalSeconds; await Wait(1000); bool held = gr.Paused && Math.Abs(gr.Elapsed.TotalSeconds - pausedAt) < 0.05;
-        Bar().Press("계속"); await Wait(1000); double total = gr.Elapsed.TotalSeconds; Bar().Press("바로 저장");
+        Check("녹화 버튼 뒤에만 고른 영역으로 GIF 녹화 시작", backGif && recStartOk && gr != null && gr.Kind == "gif" && gr.Rect == rect, gr?.Rect.ToString());
+        await Wait(1500); GifFloatSession.Current.Bar.PressRecButton("일시정지"); double pausedAt = gr.Elapsed.TotalSeconds; await Wait(1000); bool held = gr.Paused && Math.Abs(gr.Elapsed.TotalSeconds - pausedAt) < 0.05;
+        GifFloatSession.Current.Bar.PressRecButton("계속"); await Wait(1000); double total = gr.Elapsed.TotalSeconds; GifFloatSession.Current.Bar.PressRecButton("바로 저장");
         await Until(() => kind != null, 60000);
         var gs = Recorder.LastStats;
         if (kind == "record-saved" && path != null)
@@ -431,8 +431,8 @@ static partial class TestRunner
         se.Close();
 
         var mx = await OpenReady("mux");
-        await AuditPage(mx, "mux", "#probe");
-        await HierCheck(mx, "오디오 합성(합성 시작 꺼짐)");
+        await AuditPage(mx, "mux", "#videoBtn");
+        await HierCheck(mx, "오디오 합성(불러오기 전)");
         mx.Close();
 
         var an = await OpenReady("annotate", img);
@@ -538,7 +538,7 @@ static partial class TestRunner
         // 폴더 변경·해제
         var newDir = Path.Combine(Store.DataDir, "out", "바꾼 폴더"); Directory.CreateDirectory(newDir); Dialogs.TestAnswers.Enqueue(newDir);
         var fo = await Js(se, """
-            (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const row0 = () => document.querySelectorAll('#folderRows .row')[0], btn = i => row0().querySelectorAll('.act button')[i];
+            (async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const row0 = () => document.querySelectorAll('#folderRows .row')[0], btn = i => row0().querySelector(i ? '[data-act=clear]' : '[data-act=pick]');
               btn(0).click(); await wait(1200); const a = row0().querySelector('.path').textContent; btn(1).click(); await wait(1200);
               return { a, b: row0().querySelector('.path').textContent, dflt: !row0().querySelector('.dflt').hidden }; })()
             """);
@@ -740,7 +740,7 @@ static partial class TestRunner
         var an = await OpenReady("annotate", img); var r2 = Updates.Hold(); an.Close();
         await Until(() => App.Find("annotate") == null, 5000);
         var mu = await OpenReady("mux"); var r3 = Updates.Hold(); Updates.Release(); // 고른 파일이 없으면 막지 않음
-        Dialogs.TestAnswers.Enqueue(img); await Js(mu, "document.getElementById('videoBtn').click()"); await Until(() => mu.Work != null, 5000); var r3b = Updates.Hold();
+        Dialogs.TestAnswers.Enqueue(Sample); await Js(mu, "document.getElementById('videoBtn').click()"); await Until(() => mu.Work != null, 5000); var r3b = Updates.Hold();
         mu.Close(); await Until(() => App.Find("editor") == null, 5000);
         var ed = await OpenReady("editor"); var e1 = Updates.Hold(); Updates.Release(); await LoadSample(ed); await Until(() => ed.Work != null, 5000); var e2 = Updates.Hold();
         await Js(ed, "removeScene(0)"); await Until(() => ed.Work == null, 5000); var e3 = Updates.Hold(); Updates.Release(); ed.Close(); await Until(() => App.Find("editor") == null, 5000);
@@ -752,7 +752,7 @@ static partial class TestRunner
         var se = await OpenReady("settings"); var r5 = Updates.Hold();
         App.StartCapture("full", 0); App.StartRecord("gif"); App.Pin(PatternForm.Make(30, 20), null);
         var open = Try(() => App.OpenWindow("editor", null)); var enter = Try(() => Busy.Enter("시험").Dispose());
-        Check("적용 중: 캡처·녹화·핀·편집기·변환을 시작하지 않음(앱 설정 화면은 막지 않음)", r5 == null && Updates.Applying && !App.Capturing && RecordReady.Current == null && PinForm.Open.Count == 0 && open.Contains("업데이트 적용 중") && enter.Contains("업데이트 적용 중"), $"{r5} · {open} · {enter}");
+        Check("적용 중: 캡처·녹화·핀·편집기·변환을 시작하지 않음(앱 설정 화면은 막지 않음)", r5 == null && Updates.Applying && !App.Capturing && RecordReady.Current == null && GifFloatSession.Current == null && PinForm.Open.Count == 0 && open.Contains("업데이트 적용 중") && enter.Contains("업데이트 적용 중"), $"{r5} · {open} · {enter}");
         bool locked = B(await JsIn(se, null, "__until(() => document.querySelector('.app').inert, 3000)".Replace("__until", FrameOf("settings") + ".__until")));
         Updates.Release(); await Wait(200); bool free = !B(await JsIn(se, null, "document.querySelector('.app').inert"));
         Check("적용 중에는 통합 창 조작을 막고, 시작하지 못하면 풀림", locked && free, $"{locked} {free}");
@@ -792,6 +792,7 @@ static partial class TestRunner
         Check("경로: 폴더 안·밖(.. 빠져나가기)·같은 경로·덮어쓰기 거절", PathGuard.Inside(d, Path.Combine(d, "work", "a.mp4")) && !PathGuard.Inside(d, Path.Combine(d, "..", "x.mp4")) && !PathGuard.Inside(d, d + "2/a") && PathGuard.Same(Path.Combine(d, "A.MP4"), Path.Combine(d, "work", "..", "a.mp4"))
             && Try(() => PathGuard.NoOverwrite(Path.Combine(d, "a.mp4"), null, Path.Combine(d, "A.mp4"))) != "ok" && Try(() => PathGuard.NoOverwrite(Path.Combine(d, "b.mp4"), Path.Combine(d, "a.mp4"))) == "ok" && PathGuard.HasExt("x.MP4", ".mp4", ".mov") && !PathGuard.HasExt("x.exe", ".mp4"));
         Check("단축키 글 해석", Hotkey.TryParse("Ctrl+Shift+1", out _, out _) && Hotkey.TryParse("Ctrl+Alt+Q", out _, out _) && !Hotkey.TryParse("Banana", out _, out _) && !Hotkey.TryParse("Q", out _, out _), "");
+        PrintKeys();
         await Task.CompletedTask;
     }
 

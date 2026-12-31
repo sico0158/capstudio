@@ -26,6 +26,9 @@ class EditorForm : Form
     public string Work;                      // 끄면 잃는 작업의 이름(편집 중인 영상, 오디오 합성). 없으면 null
     public bool LeftSettings;                // 앱 설정 말고 다른 화면도 봤음(첫 실행에서 닫을 때 실행 창을 열지 정함)
     public static string TitleOf(string tab) => "CapStudio · " + (tab == "mux" ? "오디오 합성" : tab == "settings" ? "앱 설정" : "영상·GIF 편집기");
+    // ---- 편집 창(annotate)만: 자동 복사(Clip.Auto) ----
+    public uint ClipSeq, ClipTyped; public int ClipEdit;  // 마지막 편집 때의 클립보드 번호와 편집 순서
+    readonly Dictionary<int, TaskCompletionSource> flushes = new(); int flushNo; bool flushed;
     readonly Dictionary<string, string> media = new();
     static Task<CoreWebView2Environment> envTask;
     public static readonly List<EditorForm> Open = new();
@@ -41,8 +44,10 @@ class EditorForm : Form
         Controls.Add(View);
         HandleCreated += (s, e) => W.DarkTitle(Handle);
         Load += async (s, e) => await Init();
+        Deactivate += (s, e) => { if (Page == "annotate" && !closed) _ = FlushClip(0); }; // 다른 프로그램으로 가는 순간: 아직 안 넣은 편집이 있으면 화면이 바로 넣는다
         FormClosing += (s, e) =>
         {
+            if (Page == "annotate" && Ready && !flushed && !App.Quitting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; _ = FlushAndClose(); return; }
             if (e.CloseReason == CloseReason.UserClosing && !App.Quitting && CloseAsk() is { } ask
                 && !(Program.TestMode ? TestAsk?.Invoke(ask) ?? true : MessageBox.Show(this, ask, "CapStudio", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)) e.Cancel = true;
         };
@@ -57,6 +62,23 @@ class EditorForm : Form
         };
         Open.Add(this);
     }
+
+    /// <summary>편집 창에 아직 클립보드에 안 넣은 편집이 있으면 바로 넣게 하고 기다린다. ms가 0이면 알리기만 한다</summary>
+    public async Task FlushClip(int ms)
+    {
+        if (Page != "annotate" || !Ready || closed) return;
+        int id = ++flushNo; var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); if (ms > 0) flushes[id] = done;
+        Post(new JsonObject { ["t"] = "clipFlush", ["id"] = id });
+        if (ms > 0 && await Task.WhenAny(done.Task, Task.Delay(ms)) != done.Task) Log.Info("자동 복사를 기다리다 넘어감");
+        flushes.Remove(id);
+    }
+    bool closing;
+    async Task FlushAndClose()
+    {
+        if (closing) return; closing = true;
+        try { await FlushClip(FlushWait); } finally { flushed = true; Close(); }
+    }
+    public const int FlushWait = 3000; // 창을 닫거나 끌 때 마지막 편집을 넣기까지 기다리는 시간
 
     public static Func<string, bool> TestAsk; // 시험용: 확인 창 대신 답함(없으면 닫음)
     /// <summary>창을 닫기 전에 물을 글. 물을 일이 없으면 null</summary>
@@ -170,6 +192,9 @@ class EditorForm : Form
             }
             else if (t == "view" && Page == "editor") OnTab((string)j["name"]);
             else if (t == "work" && Page == "editor") Work = (string)j["name"];
+            else if (t == "typed" && Page == "annotate") Clip.Typed(this);
+            else if (t == "edit" && Page == "annotate") Clip.Edited(this, j["late"]?.GetValue<bool>() == true);
+            else if (t == "clipFlushed") { if (flushes.TryGetValue(j["id"]?.GetValue<int>() ?? 0, out var w)) w.TrySetResult(); }
             else if (t == "event") OnPageEvent?.Invoke((string)j["name"]);
         }
         catch (Exception ex) { Log.Error("화면 메시지", ex); }
@@ -201,6 +226,17 @@ class EditorForm : Form
         return $"https://{Host}/__media/{token}/{Uri.EscapeDataString(Path.GetFileName(file))}";
     }
 
+    public static int RangeRequests; // 시험용: 부분 요청 수
+    const int RangeMax = 4 << 20;
+    /// <summary>"bytes=처음-끝"·"bytes=처음-"·"bytes=-뒤에서" 한 구간만. 한 번에 RangeMax까지. 파일 밖이거나 못 읽으면 null</summary>
+    public static (long from, long to)? ParseRange(string h, long size)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(h ?? "", @"^\s*bytes=(\d{0,18})-(\d{0,18})\s*(?:,|$)"); if (!m.Success || size <= 0) return null;
+        string a = m.Groups[1].Value, b = m.Groups[2].Value; if (a == "" && b == "") return null;
+        long from = a == "" ? Math.Max(0, size - long.Parse(b)) : long.Parse(a), to = a == "" || b == "" ? size - 1 : Math.Min(size - 1, long.Parse(b));
+        return from > to || from >= size ? null : (from, Math.Min(to, from + RangeMax - 1));
+    }
+
     async void OnResource(object s, CoreWebView2WebResourceRequestedEventArgs e)
     {
         var env = View.CoreWebView2.Environment;
@@ -214,9 +250,28 @@ class EditorForm : Form
             if (parts.Length >= 3 && media.TryGetValue(parts[2], out var file) && File.Exists(file))
             {
                 var ext = Path.GetExtension(file).ToLowerInvariant();
-                var type = ext switch { ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".mp4" => "video/mp4", ".webm" => "video/webm", ".mkv" => "video/x-matroska", _ => "application/octet-stream" };
-                try { e.Response = env.CreateWebResourceResponse(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), 200, "OK", $"Content-Type: {type}\nCache-Control: no-store"); }
-                catch (Exception ex) { e.Response = Text(500, ex.Message, "text/plain; charset=utf-8"); }
+                var type = ext switch { ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".mp4" => "video/mp4", ".webm" => "video/webm", ".mkv" => "video/x-matroska", ".mov" => "video/quicktime",
+                    ".mp3" => "audio/mpeg", ".wav" => "audio/wav", ".m4a" => "audio/mp4", ".aac" => "audio/aac", ".ogg" => "audio/ogg", ".flac" => "audio/flac", _ => "application/octet-stream" };
+                string range = null; try { if (e.Request.Headers.Contains("Range")) range = e.Request.Headers.GetHeader("Range"); } catch { }
+                // 화면 부품은 응답을 재생 속도와 상관없이 통째로 먼저 읽는다. 영상·소리의 부분 요청(Range)은 4MB씩만 줘서 큰 파일도 바로 그 자리로 이동하게 한다
+                var part = range == null ? null : e.GetDeferral();
+                try
+                {
+                    var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    if (range == null) e.Response = env.CreateWebResourceResponse(fs, 200, "OK", $"Content-Type: {type}\nAccept-Ranges: bytes\nCache-Control: no-store");
+                    else using (fs)
+                        {
+                            RangeRequests++;
+                            if (ParseRange(range, fs.Length) is not var (from, to)) e.Response = env.CreateWebResourceResponse(null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{fs.Length}\nCache-Control: no-store");
+                            else
+                            {
+                                var buf = new byte[to - from + 1]; fs.Position = from; int got = await fs.ReadAtLeastAsync(buf, buf.Length, false);
+                                e.Response = env.CreateWebResourceResponse(new MemoryStream(buf, 0, got), 206, "Partial Content", $"Content-Type: {type}\nAccept-Ranges: bytes\nContent-Range: bytes {from}-{from + got - 1}/{fs.Length}\nContent-Length: {got}\nCache-Control: no-store");
+                            }
+                        }
+                }
+                catch (Exception ex) { try { e.Response = Text(500, ex.Message, "text/plain; charset=utf-8"); } catch { } }
+                finally { part?.Complete(); }
             }
             else e.Response = Text(404, "not found", "text/plain; charset=utf-8");
             return;

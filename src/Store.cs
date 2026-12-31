@@ -19,6 +19,14 @@ class Settings
     public string ffmpegPath { get; set; } = "";
     public int[] lastRegion { get; set; }
     public bool readinessDone { get; set; }
+    // GIF 플로팅 녹화 설정
+    public int[] gifFloatRect { get; set; }
+    public bool gifResizeOn { get; set; }
+    public int gifResizeW { get; set; } = 480;
+    public int gifResizeH { get; set; } = 360;
+    public string gifQuality { get; set; } = "high";      // high · medium · low
+    public bool gifWatermarkOn { get; set; }
+    public WatermarkSettings gifWatermark { get; set; } = new();
 
     public static readonly (string id, string name, string def)[] HotkeyDefs =
     {
@@ -39,6 +47,12 @@ class Settings
         fixedW = Math.Clamp(fixedW, 16, 7680); fixedH = Math.Clamp(fixedH, 16, 4320);
         ffmpegPath ??= "";
         if (lastRegion is { Length: not 4 }) lastRegion = null;
+        if (gifFloatRect is { Length: not 4 }) gifFloatRect = null;
+        gifResizeW = Math.Clamp(gifResizeW, 16, 3840);
+        gifResizeH = Math.Clamp(gifResizeH, 16, 3840);
+        if (gifQuality is not ("high" or "medium" or "low")) gifQuality = "high";
+        gifWatermark ??= new();
+        gifWatermark.Normalize();
     }
 }
 
@@ -123,6 +137,7 @@ static class Store
         lock (writable) writable[dir] = (ok, Environment.TickCount64);
         return ok;
     }
+    public static void ForgetWritable(string dir) { lock (writable) writable.Remove(dir); }
     public static void ForgetWritable() { lock (writable) writable.Clear(); }
     static string DefaultFolder(string kind)
     {

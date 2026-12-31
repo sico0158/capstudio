@@ -3,68 +3,269 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MP4 오디오 합성</title>
-<!-- CUI (MIT) Copyright (c) 2026 The CUI authors — 색·크기·시간은 cui.css 변수만 쓴다. 원본 GIF Studio 화면의 요소 id와 mux.js는 그대로 둔다 -->
+<title>오디오 합성</title>
+<!-- CUI (MIT) Copyright (c) 2026 The CUI authors — 색·크기·시간은 cui.css 변수만 쓴다. 통합 창(editor.html) 안 iframe으로 열린다. 동작은 mux.js -->
 <link rel="stylesheet" href="cui.css">
 <link rel="stylesheet" href="fonts/pretendard.css">
 <script src="common.js"></script>
 <style>
-html{scrollbar-gutter:stable}
-main{max-width:860px;padding:8px 24px 32px}
-.top{display:flex;align-items:center;gap:6px;height:44px}
-.top h1{font-size:16px}
-.sec{margin:0 -12px;padding:14px 12px 16px;border-top:1px solid var(--border)}
-.sec-h{display:flex;align-items:center;gap:6px;min-height:var(--h-sm);margin-bottom:6px}
-.sec-h h2{font-size:14px}
-.row{display:grid;grid-template-columns:168px minmax(0,1fr);align-items:center;column-gap:12px;min-height:44px;padding:4px 0}
-.row .k{display:flex;align-items:center;min-width:0;color:var(--fg-2)}
-.row .v{min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
-.path{font-size:12px;color:var(--fg-2);overflow-wrap:anywhere}
-.st{color:var(--fg-2)}
-.field.n{width:96px;font-variant-numeric:tabular-nums}
-select.field{padding-right:8px}
+:root{--insp-w:336px;--tl-pad:14px;--lbl-w:62px;--lbl-gap:8px;interpolate-size:allow-keywords}
+html,body{overflow:hidden}
+.ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ic.solid{fill:currentColor;stroke:none}
+.btn{height:var(--h-sm);padding:0 11px}
+.field{height:var(--h-sm);padding:0 8px;font-size:12px;font-variant-numeric:tabular-nums}
+.field:disabled{border-color:var(--dis-border);color:var(--dis-fg)}
 select.field option{background:var(--raised);color:var(--fg)}
-.actions{display:flex;align-items:center;gap:8px;padding-top:10px}
-pre{margin:0;padding:12px;border:1px solid var(--border);border-radius:var(--r-panel);background:var(--surface);color:var(--fg-2);font-size:12px;line-height:1.5;max-height:200px;overflow:auto;white-space:pre-wrap}
+
+/* 미세 조작 묶음(편집기 .cs-grp와 같은 모양) */
+.grp{display:inline-flex;align-items:center;gap:1px;padding:1px;border:1px solid var(--border-subtle);border-radius:var(--r-control);background:rgba(242,242,242,.018)}
+.grp .btn{height:26px;padding:0 9px;font-weight:400;background:transparent;border-color:transparent;color:var(--fg-2);border-radius:var(--r-item)}
+.grp .btn.i{width:28px;padding:0}
+.grp .btn:hover:not(:disabled){background:var(--g-hover,rgba(242,242,242,.08));color:var(--fg);border-color:transparent}
+.grp .btn[aria-pressed="true"]:not(:disabled){background:#333333;color:var(--fg)}
+.grp .btn:disabled{background:transparent;color:var(--dis-fg)}
+
+.shell{display:grid;grid-template-columns:minmax(0,1fr) var(--insp-w);height:100vh;min-width:0}
+/* 왼쪽 작업대: 머리 / 미리보기 / 재생 막대 / 2트랙 타임라인 */
+.stage{display:grid;grid-template-rows:44px minmax(0,1fr) 44px 218px;min-width:0;min-height:0;border-right:1px solid var(--border)}
+.topbar{position:relative;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--border);min-width:0}
+.topbar h1{font-size:14px;white-space:nowrap}
+.meta{flex:1;min-width:0;font-size:12px;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top-r{display:flex;align-items:center;gap:6px;flex:none}
+
+.preview{position:relative;display:grid;place-items:center;min-height:0;padding:14px;background:#0c0c0c;overflow:hidden}
+.preview video{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;min-height:0}
+.preview .none{position:absolute;font-size:12px;color:var(--fg-2)}
+/* 비었을 때 누르거나 끌어다 놓는 자리 */
+.drop{font:inherit;font-size:13px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:8px;border:1px dashed var(--edge);border-radius:var(--r-panel);background:transparent;color:var(--fg-2);cursor:pointer;
+  transition:background-color var(--t-hover) var(--ease),border-color var(--t-hover) var(--ease),color var(--t-hover) var(--ease),transform var(--t-row) var(--spring)}
+.drop:hover{background:var(--hover);color:var(--fg);border-color:var(--fg-2)}
+.drop:active{transform:scale(.98)}
+#dropVideo{width:min(420px,80%);height:min(200px,70%)}
+[data-over]::after{content:"";position:absolute;inset:4px;border:2px solid var(--fg-2);border-radius:var(--r-item);background:rgba(242,242,242,.05);pointer-events:none;z-index:20}
+
+.playbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;padding:0 14px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--surface)}
+.playbar>:last-child{justify-self:end}
+.tc{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tc span{color:var(--fg-3)}
+#play{min-width:76px} #play:not(:disabled){color:var(--fg)}
+
+/* 타임라인 */
+.dock{display:flex;flex-direction:column;min-height:0}
+.tl-bar{display:flex;align-items:center;gap:6px;padding:6px 14px;border-bottom:1px solid var(--border-subtle)}
+.sum{flex:1;min-width:0;text-align:right;font-size:12px;color:var(--fg-2);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sum b{color:color-mix(in oklab,var(--fg) 20%,var(--warn))}
+.lanes{position:relative;flex:1;padding:0 var(--tl-pad);user-select:none;overflow:hidden;touch-action:none}
+.ruler{position:relative;height:24px;margin-left:calc(var(--lbl-w) + var(--lbl-gap));border-bottom:1px solid var(--border);cursor:pointer}
+.tick{position:absolute;bottom:0;width:1px;height:6px;background:#3a3a3a}
+.tick.maj{height:10px;background:#555555}
+.tick-l{position:absolute;top:1px;font-size:11px;color:var(--fg-3);transform:translateX(-50%);font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}
+.tracks{display:grid;gap:8px;padding:10px 0 8px}
+.track{display:grid;grid-template-columns:var(--lbl-w) minmax(0,1fr);gap:var(--lbl-gap)}
+.track>.l{display:flex;flex-direction:column;justify-content:center;font-size:12px;line-height:1.35;color:var(--fg-2);white-space:nowrap}
+.track>.l span{font-size:11px;color:var(--fg-3);font-variant-numeric:tabular-nums}
+.lane{position:relative;border-radius:var(--r-item);background:var(--surface);box-shadow:inset 0 0 0 1px var(--border);overflow:hidden}
+.lane.v{height:50px;cursor:pointer} .lane.a{height:64px}
+.lane canvas{position:absolute;left:0;width:100%;pointer-events:none}
+#film{top:0;height:100%} #origWave{bottom:0;height:20px}
+.mask{position:absolute;top:0;bottom:0;background:rgba(242,113,108,.2);border:1px dashed var(--bad);border-width:0 1px;pointer-events:none}
+.clip{position:absolute;top:5px;bottom:5px;min-width:3px;border-radius:6px;background:color-mix(in oklab,var(--surface) 78%,var(--info));box-shadow:inset 0 0 0 1.5px var(--fg);cursor:grab;touch-action:none}
+.clip:active{cursor:grabbing}
+/* 선택한 조각(Delete로 삭제): 바탕을 밝히고 테두리를 두껍게. 레인이 넘침을 자르므로 안쪽에 그린다 */
+.clip:focus{outline:none;background:color-mix(in oklab,var(--surface) 58%,var(--info));box-shadow:inset 0 0 0 2.5px var(--fg)}
+.clip .n{position:absolute;left:16px;right:16px;top:2px;font-size:11px;font-weight:500;color:var(--fg);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none}
+.clip canvas{left:0;top:19px;height:calc(100% - 22px)}
+.h{position:absolute;top:0;bottom:0;width:12px;background:var(--p-bg);display:grid;place-items:center;cursor:ew-resize;touch-action:none;z-index:2}
+.h::after{content:"";width:2px;height:14px;border-radius:1px;background:#141414}
+.clip .h[data-h="l"]{left:0;border-radius:6px 0 0 6px} .clip .h[data-h="r"]{right:0;border-radius:0 6px 6px 0}
+/* 짧은 조각은 손잡이를 바깥에 둬 가운데를 잡고 옮길 수 있게 */
+.clip.tight .n{display:none} .clip.tight .h[data-h="l"]{left:-12px} .clip.tight .h[data-h="r"]{right:-12px}
+.hatch{position:absolute;top:0;bottom:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8'%3E%3Cpath d='M-2 2l4-4M0 8l8-8M6 10l4-4' stroke='%23f2bd68' stroke-opacity='.5' stroke-width='2.4'/%3E%3C/svg%3E");pointer-events:none}
+.head{position:absolute;top:0;bottom:6px;left:0;width:2px;margin-left:-1px;background:var(--fg);pointer-events:none;z-index:10}
+.head::before{content:"";position:absolute;top:0;left:-5px;width:12px;height:10px;background:var(--fg);clip-path:polygon(0 0,100% 0,50% 100%)}
+
+/* 오른쪽 설정 */
+.insp{display:flex;flex-direction:column;min-height:0}
+.insp-s{flex:1;min-height:0;overflow-y:auto;padding:12px 14px;scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
+.sec{position:relative}
+.sec+.sec{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.sec-h{display:flex;align-items:center;gap:2px;min-height:var(--h-sm);margin-bottom:8px}
+.sec-h h2{font-size:13px} .sec-h .btn{margin-left:auto} .sec-h .btn+.btn{margin-left:4px}
+.name{display:flex;gap:8px;justify-content:space-between;font-size:12px;margin-bottom:6px}
+.name>:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.name .num{color:var(--fg-3)}
+.trim{position:relative;height:66px;border-radius:var(--r-item);background:var(--surface);box-shadow:inset 0 0 0 1px var(--border);margin:0 12px 10px;user-select:none;touch-action:none}
+.trim canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.trim .dim{position:absolute;top:0;bottom:0;background:rgba(0,0,0,.62);pointer-events:none}
+.trim .sel{position:absolute;top:0;bottom:0;box-shadow:inset 0 1.5px var(--fg),inset 0 -1.5px var(--fg);cursor:grab}
+.trim .sel:active{cursor:grabbing}
+.trim .h[data-h="l"]{border-radius:6px 0 0 6px;transform:translateX(-100%)} .trim .h[data-h="r"]{border-radius:0 6px 6px 0}
+.trim .pos{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--info);pointer-events:none;z-index:3}
+.trim .wait{position:absolute;inset:0;display:grid;place-items:center;color:var(--fg-2);font-size:12px;pointer-events:none}
+/* 이름 줄+파형과 같은 높이: 불러오거나 삭제해도 아래 칸이 움직이지 않는다 */
+#dropAudio{width:100%;height:90px;margin-bottom:10px}
+.times{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:6px;align-items:end}
+.times .field{width:100%} .times .btn{min-width:78px}
+.fl{display:block;font-size:12px;color:var(--fg-2);margin-bottom:3px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:var(--h-sm);margin-bottom:10px;font-size:12px;color:var(--fg-2)}
+.row>span{display:flex;gap:6px} #at{width:86px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:10px}
+.seg button{font-size:12px;height:28px;padding:0 6px;justify-content:center}
+.seg button:disabled{color:var(--dis-fg);cursor:default}
+.vol{display:grid;grid-template-columns:60px minmax(0,1fr) 40px;align-items:center;gap:8px;min-height:28px;font-size:12px;color:var(--fg-2)}
+.vol input{width:100%;accent-color:#b4b4b4} .vol output{color:var(--fg);text-align:right;font-variant-numeric:tabular-nums}
+.vol[aria-disabled="true"],.vol[aria-disabled="true"] output{color:var(--dis-fg)}
+.fades{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px} .fades select{width:100%}
+
+.foot{padding:12px 14px;border-top:1px solid var(--border);background:var(--surface)}
+.out{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.out>span{flex:1;min-width:0;font-size:12px;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.run{display:flex;gap:6px} #run{flex:1;height:var(--h-md)} #stop{height:var(--h-md)}
+/* 나타나고 사라지는 줄: 높이 전환 */
+.fold{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows var(--t-open) var(--ease),opacity var(--t-state) var(--ease),visibility 0s var(--t-open)}
+.fold.on{grid-template-rows:1fr;opacity:1;visibility:visible;transition:grid-template-rows var(--t-open) var(--ease),opacity var(--t-state) var(--ease),visibility 0s}
+.fold>div{min-height:0;overflow:hidden}
+.bar{height:4px;margin-bottom:8px;border-radius:9999px;background:var(--muted);overflow:hidden} .bar i{display:block;height:100%;width:0;background:var(--fg);transition:width 150ms linear}
+.done{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-top:8px} .done .btn{padding:0 4px}
+#ffBtn{width:100%;margin-top:8px}
+details{margin-top:8px;font-size:12px;color:var(--fg-2)}
+summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;list-style:none;padding:3px 0;border-radius:var(--r-badge);transition:color var(--t-hover) var(--ease)}
+summary::-webkit-details-marker{display:none} summary:hover{color:var(--fg)}
+summary .ic{transition:transform var(--t-state) var(--ease)} details[open] summary .ic{transform:rotate(180deg)}
+details::details-content{height:0;overflow:clip;transition:height var(--t-open) var(--ease),content-visibility var(--t-open) allow-discrete}
+details[open]::details-content{height:auto}
+#log{margin-top:6px;padding:8px;height:84px;border:1px solid var(--border);border-radius:var(--r-item);background:var(--page);color:var(--fg-2);font-size:11px;line-height:1.5;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+
+/* 최근 파일 */
+.pop{position:absolute;top:40px;right:14px;width:min(320px,calc(100% - 28px));max-height:300px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:var(--r-panel);background:var(--raised);box-shadow:var(--float);z-index:40;
+  opacity:0;visibility:hidden;transform:translateY(-6px) scale(.96);transform-origin:top right;transition:opacity var(--t-leave) var(--ease),transform var(--t-leave) var(--ease),visibility 0s var(--t-leave)}
+.pop[data-open]{opacity:1;visibility:visible;transform:none;transition:opacity var(--t-pop) var(--spring),transform var(--t-pop) var(--spring),visibility 0s}
+.pop button{font:inherit;font-size:12px;width:100%;display:flex;justify-content:space-between;gap:10px;padding:7px 9px;border:0;border-radius:var(--r-item);background:transparent;color:var(--fg);cursor:pointer;text-align:left;transition:background-color var(--t-row) var(--ease)}
+.pop button:hover,.pop button:focus-visible{background:var(--hover)} .pop button:active{transform:scale(.98)}
+.pop button>:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop button .num,.pop p{color:var(--fg-3);white-space:nowrap} .pop p{padding:7px 9px;font-size:12px}
+/* 알림은 타임라인을 가리지 않게 미리보기 왼쪽 아래에 */
+.toast{left:14px;bottom:276px}
+
+@media (max-width:1000px){
+  :root{--insp-w:300px}
+  .topbar h1,.tc span,.sum .x{display:none}
+  .topbar,.playbar,.tl-bar{padding-left:10px;padding-right:10px;gap:6px}
+  .playbar{grid-template-columns:auto minmax(0,1fr) auto} .playbar>:nth-child(2){justify-self:center}
+  .playbar .btn:not(.i){padding:0 6px} #play{min-width:0}
+}
+@media (max-height:640px){
+  .insp-s{padding-top:8px;padding-bottom:8px} .sec+.sec{margin-top:10px;padding-top:8px}
+  .sec-h{margin-bottom:4px} .row,.seg{margin-bottom:6px} .fades{margin-top:4px}
+}
+@media (prefers-reduced-motion:reduce){.drop:active,.pop button:active{transform:none}}
 </style>
 </head>
 <body>
-<main>
-  <header class="top"><h1>MP4 오디오 합성</h1><span class="info" data-tip="소리 없이 내보낸 MP4에 원본 영상·오디오 파일의 소리를 합침. 편집기의 영상 출력은 바뀌지 않음"></span></header>
+<div class="shell">
+  <div class="stage">
+    <header class="topbar">
+      <h1>오디오 합성</h1><span class="info" data-tip="MP4에 오디오의 원하는 구간을 잘라 원하는 위치에 합성"></span>
+      <span class="meta num" id="meta">MP4 없음</span>
+      <span class="badge" id="origBadge" hidden></span>
+      <div class="top-r">
+        <button type="button" class="btn" id="videoBtn">MP4 불러오기</button>
+        <button type="button" class="btn" id="recentBtn" aria-haspopup="true" aria-expanded="false">최근 파일</button>
+        <button type="button" class="btn danger" id="reset" disabled>초기화</button>
+      </div>
+      <div class="pop" id="recentPop" role="group" aria-label="최근 파일"></div>
+    </header>
 
-  <section class="sec">
-    <div class="sec-h"><h2>FFmpeg</h2></div>
-    <div class="row"><div class="k">연결 상태</div><div class="v"><strong class="st" id="status">미확인</strong><button type="button" class="btn sm" id="probe">연결 검사</button></div></div>
-  </section>
+    <div class="preview" id="preview">
+      <button type="button" class="drop" id="dropVideo"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>MP4 불러오기</button>
+      <video id="v" playsinline preload="auto" hidden></video>
+      <span class="none" id="noPreview" hidden>미리보기를 지원하지 않는 영상 형식</span>
+    </div>
 
-  <section class="sec">
-    <div class="sec-h"><h2>파일</h2></div>
-    <div class="row"><div class="k">무음 MP4</div><div class="v"><button type="button" class="btn sm" id="videoBtn">선택</button><span class="path" id="video">선택 안 됨</span></div></div>
-    <div class="row"><div class="k">오디오 원본</div><div class="v"><button type="button" class="btn sm" id="audioBtn">선택</button><span class="path" id="audio">선택 안 됨</span></div></div>
-    <div class="row"><div class="k">저장 위치</div><div class="v"><button type="button" class="btn sm" id="saveBtn">선택</button><span class="path" id="output">선택 안 됨</span></div></div>
-  </section>
+    <div class="playbar">
+      <span class="tc" id="tc">00:00.00 <span>/ 00:00.00</span></span>
+      <div class="grp" role="group" aria-label="재생">
+        <button type="button" class="btn i" id="toStart" data-tt="처음으로 (Home)" aria-label="처음으로"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M18 6l-8 6 8 6z"/></svg></button>
+        <button type="button" class="btn" id="back" data-tt="0.1초 뒤로 (←)">-0.1초</button>
+        <button type="button" class="btn" id="play" data-tt="재생·일시정지 (Space)" aria-label="재생"><svg class="ic solid" viewBox="0 0 24 24" aria-hidden="true"><path id="playIcon" d="M7 4.5v15l12-7.5z"/></svg><span id="playText">재생</span></button>
+        <button type="button" class="btn" id="fwd" data-tt="0.1초 앞으로 (→)">+0.1초</button>
+        <button type="button" class="btn" id="toAt">삽입 위치</button>
+      </div>
+      <div class="grp" role="group" aria-label="미리보기 소리">
+        <button type="button" class="btn" id="hearOrig" aria-pressed="true">원본 소리</button>
+        <button type="button" class="btn" id="hearAdd" aria-pressed="true">추가 소리</button>
+      </div>
+    </div>
 
-  <section class="sec">
-    <div class="sec-h"><h2>맞춤</h2></div>
-    <div class="row"><div class="k"><label for="offset">오디오 시작 위치(초)</label><span class="info" data-tip="원본 오디오에서 몇 초부터 쓸지. 편집 구간의 시작 시각을 입력"></span></div><div class="v"><input class="field sm n" type="number" id="offset" value="0" min="0" step="0.01"></div></div>
-    <div class="row"><div class="k"><label for="speed">영상 배속</label><span class="info" data-tip="편집기에서 MP4를 내보낼 때 쓴 재생 속도와 같게 선택"></span></div><div class="v"><select class="field sm" id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1× 원본</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option></select></div></div>
-    <div class="actions"><button type="button" class="btn primary" id="run" disabled>합성 시작</button><button type="button" class="btn" id="show" hidden>결과 폴더 열기</button></div>
-  </section>
+    <section class="dock">
+      <div class="tl-bar">
+        <div class="grp" role="group" aria-label="실행 취소">
+          <button type="button" class="btn i" id="undo" data-tt="실행 취소 (Ctrl+Z)" aria-label="실행 취소"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+          <button type="button" class="btn i" id="redo" data-tt="다시 실행 (Ctrl+Y)" aria-label="다시 실행"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+        </div>
+        <button type="button" class="btn" id="placeHere">현재 위치에 배치</button>
+        <button type="button" class="btn" id="playClip">추가 구간 미리듣기</button>
+        <span class="sum" id="sum"></span>
+      </div>
+      <div class="lanes" id="lanes">
+        <div class="ruler" id="ruler"></div>
+        <div class="tracks">
+          <div class="track"><div class="l">MP4 영상<span id="vDur">00:00.00</span></div>
+            <div class="lane v" id="vLane"><canvas id="film"></canvas><canvas id="origWave"></canvas><div class="mask" id="mask" hidden></div></div></div>
+          <div class="track"><div class="l">추가 오디오<span id="cDur">00:00.00</span></div>
+            <div class="lane a" id="aLane"><div class="clip" id="clip" role="slider" tabindex="0" aria-label="삽입 시점" hidden><canvas id="clipWave"></canvas><span class="n" id="clipName"></span><i class="h" data-h="l"></i><i class="h" data-h="r"></i><i class="hatch" id="clipCut" style="right:12px;width:18px" hidden></i></div></div></div>
+        </div>
+        <div class="head" id="head" hidden></div>
+      </div>
+    </section>
+  </div>
 
-  <section class="sec">
-    <div class="sec-h"><h2>작업 기록</h2></div>
-    <pre id="log">대기 중</pre>
-  </section>
-</main>
+  <aside class="insp">
+    <div class="insp-s">
+      <section class="sec" id="audioSec">
+        <div class="sec-h"><h2>오디오 자르기</h2><span class="info" data-tip="전체 파형에서 MP4에 추가할 구간만 선택"></span><button type="button" class="btn" id="audioBtn">불러오기</button><button type="button" class="btn danger" id="audioDel" hidden>삭제</button></div>
+        <button type="button" class="drop" id="dropAudio"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>오디오 불러오기</button>
+        <div id="audioBox" hidden>
+          <div class="name"><span id="aName"></span><span class="num" id="aTotal"></span></div>
+          <div class="trim" id="trim">
+            <canvas id="fullWave"></canvas>
+            <div class="dim" id="dimL"></div><div class="dim" id="dimR"></div>
+            <div class="sel" id="sel"></div><i class="hatch" id="trimCut" hidden></i>
+            <i class="h" id="trimL" data-h="l" role="slider" tabindex="0" aria-label="오디오 시작"></i><i class="h" id="trimR" data-h="r" role="slider" tabindex="0" aria-label="오디오 끝"></i>
+            <i class="pos" id="trimPos" hidden></i><span class="wait" id="aWait" hidden>파형 불러오는 중</span>
+          </div>
+        </div>
+        <div class="times">
+          <div><label class="fl" for="aStart">시작</label><input class="field" id="aStart" inputmode="decimal" autocomplete="off"></div>
+          <div><label class="fl" for="aEnd">끝</label><input class="field" id="aEnd" inputmode="decimal" autocomplete="off"></div>
+          <button type="button" class="btn" id="solo">미리듣기</button>
+        </div>
+      </section>
+      <section class="sec">
+        <div class="sec-h"><h2>삽입 및 소리</h2><span class="info" data-tip="섞기: 원본과 추가 소리를 함께 재생&#10;구간 교체: 삽입 구간만 추가 소리로 교체&#10;원본 음소거: 추가 소리만 재생&#10;소리가 없는 MP4는 원본 음소거로 고정"></span></div>
+        <div class="row"><label for="at">삽입 시점</label><span><input class="field" id="at" inputmode="decimal" autocomplete="off"><button type="button" class="btn" id="atNow">현재 위치</button></span></div>
+        <div class="fl" id="modeLbl">원본 소리 처리</div>
+        <div class="seg" id="mode" role="group" aria-labelledby="modeLbl"><button type="button" data-mode="mix">섞기</button><button type="button" data-mode="replace">구간 교체</button><button type="button" data-mode="mute">원본 음소거</button></div>
+        <div class="vol" id="origRow"><label for="origVol">원본 볼륨</label><input type="range" id="origVol" min="0" max="200" step="1"><output id="origVolN" for="origVol"></output></div>
+        <div class="vol"><label for="addVol">추가 볼륨</label><input type="range" id="addVol" min="0" max="200" step="1"><output id="addVolN" for="addVol"></output></div>
+        <div class="fades">
+          <div><label class="fl" for="fadeIn">페이드 인</label><select class="field" id="fadeIn"><option value="0">없음</option><option value="0.2">0.2초</option><option value="0.5">0.5초</option><option value="1">1.0초</option><option value="2">2.0초</option></select></div>
+          <div><label class="fl" for="fadeOut">페이드 아웃</label><select class="field" id="fadeOut"><option value="0">없음</option><option value="0.2">0.2초</option><option value="0.5">0.5초</option><option value="1">1.0초</option><option value="2">2.0초</option></select></div>
+        </div>
+      </section>
+    </div>
+    <footer class="foot">
+      <div class="out"><span id="outName">저장 위치 없음</span><button type="button" class="btn" id="outOpen" disabled>폴더 열기</button><button type="button" class="btn" id="saveBtn">위치 변경</button></div>
+      <div class="fold" id="barFold"><div><div class="bar" role="progressbar" aria-label="합성 진행" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bar"></i></div></div></div>
+      <div class="run"><button type="button" class="btn primary" id="run" disabled>합성 내보내기</button><button type="button" class="btn" id="stop" hidden>취소</button></div>
+      <div class="fold" id="doneFold"><div><div class="done"><button type="button" class="btn" id="show">폴더 열기</button><button type="button" class="btn" id="copy">파일 복사</button><button type="button" class="btn" id="open">재생</button></div></div></div>
+      <div class="fold" id="ffFold"><div><button type="button" class="btn" id="ffBtn">FFmpeg 설치</button></div></div>
+      <details id="logBox"><summary><span id="status">FFmpeg 확인 중</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><pre id="log" tabindex="0">대기 중</pre></details>
+    </footer>
+  </aside>
+</div>
+<audio id="a" preload="auto"></audio>
 <script src="bridge-adapter.js"></script><script src="mux.js"></script>
-<script>
-// 통합 창 연결: 고른 파일이 있거나 합성 중이면 끌 때 잃는 작업으로 알린다(mux.js의 video·audio·output·running)
-window.csPage = { hasWork: () => !!(video || audio || output || running) };
-(function () {
-  const ext = window.parent !== window && window.parent.capStudioExt; if (!ext) return;
-  const seen = new MutationObserver(() => ext.reportWork());
-  for (const id of ['video', 'audio', 'output']) seen.observe($(id), { childList: true });
-})();
-</script>
 </body>
 </html>

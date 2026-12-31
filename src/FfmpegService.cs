@@ -123,6 +123,7 @@ static class FfmpegService
     public static void KillAll() { foreach (var p in Children.Values) Kill(p); }
     public static void Track(Process p) { Children[p.Id] = p; }
     public static void Untrack(Process p) { Children.TryRemove(p.Id, out _); }
+    public static void UntrackId(int id) { Children.TryRemove(id, out _); }
 
     public static async Task<(bool ok, string detail, string location)> ProbeAsync()
     {

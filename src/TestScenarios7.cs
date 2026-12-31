@@ -254,6 +254,9 @@ static partial class TestRunner
         Store.S.lastRegion = new[] { vs.X + 50, vs.Y + 60, 200, 100 }; var got = new List<string>();
         for (int i = 1; i <= Settings.HotkeyDefs.Length; i++) { kind = null; W.PostMessage(App.Tray.HotkeyHandle, 0x0312, new IntPtr(i), IntPtr.Zero); got.Add(Settings.HotkeyDefs[i - 1].id + "=" + await Now("")); }
         Check("단축키 6종이 맡은 동작을 엶(WM_HOTKEY)", string.Join(" · ", got.OrderBy(x => x)) == "full=capture · gif=오버레이 record · last=capture · mp4=오버레이 record · region=오버레이 region · window=오버레이 window", string.Join(" · ", got));
+        // PrintScreen 직접 받기가 보내는 눌림도 같은 동작을 연다
+        kind = null; W.PostMessage(App.Tray.HotkeyHandle, HotkeyWindow.FROM_HOOK, new IntPtr(1), IntPtr.Zero); var viaHook = await Now("");
+        Check("직접 받은 PrintScreen 눌림 → 영역 캡처", viaHook == "오버레이 region", viaHook);
 
         // ---- 트레이 메뉴: 항목 전부 눌러 봄(종료 제외) ----
         var menu = App.Tray.Icon.ContextMenuStrip; var items = menu.Items.OfType<ToolStripMenuItem>().ToList(); var res = new List<string>();
@@ -292,8 +295,8 @@ static partial class TestRunner
 
         // ---- 오디오 합성 창: 시작 위치(초)·배속이 결과 소리에 반영 ----
         var clip = await MakeClip("mux.mp4", "-f", "lavfi", "-i", "color=gray:s=320x180:r=30:d=3", "-f", "lavfi", "-i", "aevalsrc='if(lt(t,2),0,0.5*sin(2*PI*600*t))':d=6"); var tone = await MakeClip("tone.m4a", "-f", "lavfi", "-i", "aevalsrc='if(lt(t,2),0,0.5*sin(2*PI*600*t))':d=6");
-        var mo = Path.Combine(Store.VideoFolder(), "mux-offset.mp4"); var mu = await OpenReady("mux"); Dialogs.TestAnswers.Enqueue(clip); Dialogs.TestAnswers.Enqueue(tone); Dialogs.TestAnswers.Enqueue(mo);
-        await Js(mu, "(async () => { for (const b of ['videoBtn', 'audioBtn', 'saveBtn']) { document.getElementById(b).click(); await new Promise(r => setTimeout(r, 400)); } document.getElementById('offset').value = '1'; document.getElementById('run').click(); await __until(() => /완료: |실패: |오류: /.test(document.getElementById('log').textContent), 30000); })()");
+        var mo = Path.Combine(Store.VideoFolder(), "mux-offset.mp4"); var mu = await OpenReady("mux");
+        await Js(mu, $"gifStudioDesktop.mux({{ video: {Q(clip)}, audio: {Q(tone)}, output: {Q(mo)}, offset: '1', speed: '1' }})"); // 원본 계약(offset·speed) 그대로 부름. 새 화면은 mux·muxout 시험
         double on = -1; if (File.Exists(mo)) { var pcm = Path.Combine(Store.WorkDir, "mux.bin"); await FfmpegService.RunAsync(new[] { "-hide_banner", "-y", "-i", mo, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", pcm }); var b = File.ReadAllBytes(pcm); for (int i = 0; i + 1 < b.Length; i += 2) if (Math.Abs((int)BitConverter.ToInt16(b, i)) > 3000) { on = i / 16000.0; break; } }
         Check("오디오 합성: 시작 위치 1초 → 2초에 나던 소리가 1초에 남", Math.Abs(on - 1) < 0.1, $"{on:F2}초"); mu.Close();
         CaptureOverlay.TestGrab = null;

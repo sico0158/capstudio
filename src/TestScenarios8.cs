@@ -85,9 +85,9 @@ static partial class TestRunner
         var tone = await MakeClip("inline-tone.mp4", "-f", "lavfi", "-i", "color=gray:s=320x180:r=30:d=8", "-f", "lavfi", "-i", "sine=f=900:d=8"); var muxOut = Path.Combine(Store.VideoFolder(), "inline-mux.mp4");
         foreach (var a in new[] { clip, tone, muxOut }) Dialogs.TestAnswers.Enqueue(a);
         await NavClick(f, "csMux"); await Shown(f, "mux"); await JsIn(f, "mux", Prep);
-        await JsIn(f, "mux", "(async () => { for (const [b, t] of [['videoBtn', 'video'], ['audioBtn', 'audio'], ['saveBtn', 'output']]) { $(b).click(); await __until(() => $(t).textContent !== '선택 안 됨', 5000); } $('run').click(); })()");
+        await JsIn(f, "mux", "(async () => { const S = csPage.state; for (const [b, ok] of [['videoBtn', () => S().video], ['audioBtn', () => S().audio && S().audio.peaks], ['saveBtn', () => S().out]]) { document.getElementById(b).click(); await __until(ok, 8000); } document.getElementById('run').click(); })()");
         await NavClick(f, "editor"); await Same("합성 중에 돌아옴"); await NavClick(f, "csMux"); await Shown(f, "mux");
-        var mx = await JsIn(f, "mux", "(async () => { await __until(() => /완료: |실패: |오류: /.test($('log').textContent), 60000); return { ok: /완료: /.test($('log').textContent), video: $('video').textContent, out: $('output').textContent, show: !$('show').hidden, lines: $('log').textContent.length }; })()");
+        var mx = await JsIn(f, "mux", "(async () => { const log = document.getElementById('log'); await __until(() => /완료: |실패: |오류: /.test(log.textContent) && !csPage.state().running, 60000); const s = csPage.state(); return { ok: /완료: /.test(log.textContent), video: s.video.path, out: s.result, show: document.getElementById('doneFold').classList.contains('on'), lines: log.textContent.length }; })()");
         Check("오디오 합성: 화면을 오가도 끝까지 되고 고른 파일·작업 기록이 남음", B(mx["ok"]) && File.Exists(muxOut) && PathGuard.Same(Sn(mx["video"]), clip) && PathGuard.Same(Sn(mx["out"]), muxOut) && B(mx["show"]) && Dn(mx["lines"]) >= 300, mx);
 
         // ---- 프로그램 쪽에서 열기(트레이·실행 창): 열려 있으면 그 창의 화면만 바꿈 ----
@@ -101,7 +101,7 @@ static partial class TestRunner
 
         // ---- X로 닫기 전에 묻는 때: 지금 화면에 안 보이는 작업이 있을 때 ----
         await Until(() => f.Work == EditorForm.EditWork + " · " + EditorForm.MuxWork, 3000); var w0 = f.Work; var c1 = f.CloseAsk(); await NavClick(f, "csSettings"); await Shown(f, "settings"); var c2 = f.CloseAsk();
-        await JsIn(f, "mux", "(() => { video = audio = output = null; $('video').textContent = '선택 안 됨'; })()"); await Until(() => f.Work == EditorForm.EditWork, 3000); var c3 = f.CloseAsk();
+        await JsIn(f, "mux", "csPage.clear()"); await Until(() => f.Work == EditorForm.EditWork, 3000); var c3 = f.CloseAsk();
         await NavClick(f, "csMux"); await Shown(f, "mux"); var c4 = f.CloseAsk(); await NavClick(f, "editor"); await Until(() => f.Tab == "editor", 3000); var c5 = f.CloseAsk();
         Check("X로 닫기: 안 보이는 작업(앱 설정·합성 화면에서 편집 중인 영상, 편집 화면에서 합성 작업)이 있으면 묻고, 보이는 작업뿐이면 전처럼 안 물음",
             c1 != null && c1.Contains(EditorForm.MuxWork) && c2 != null && c2.Contains(EditorForm.EditWork) && c3 != null && c3.Contains(EditorForm.EditWork) && c4 != null && c5 == null, $"{w0} | {c1 != null} {c2 != null} {c3 != null} {c4 != null} {c5 == null}");
@@ -119,7 +119,7 @@ static partial class TestRunner
 
         // ---- 앱 설정에서 바꾼 것이 편집기에 바로 보임 ----
         var gifTo = Path.Combine(Store.DataDir, "gif-new"); Directory.CreateDirectory(gifTo); Dialogs.TestAnswers.Enqueue(gifTo);
-        await NavClick(f, "csSettings"); await Shown(f, "settings"); await JsIn(f, "settings", "document.querySelectorAll('#folderRows .row')[1].querySelector('.btn').click()"); await Until(() => PathGuard.Same(Store.Folders()["gif"], gifTo), 5000); await Wait(300);
+        await NavClick(f, "csSettings"); await Shown(f, "settings"); await JsIn(f, "settings", "document.querySelectorAll('#folderRows .row')[1].querySelector('[data-act=pick]').click()"); await Until(() => PathGuard.Same(Store.Folders()["gif"], gifTo), 5000); await Wait(300);
         await NavClick(f, "editor"); await Wait(400); var gifSeen = Sn(await Ed(f, "$('gifExportFolder').value")); Check("앱 설정에서 바꾼 GIF 폴더가 편집기 설정에 바로 보임", PathGuard.Same(gifSeen, gifTo), gifSeen);
         Store.SetFolder("gif", Path.Combine(Store.DataDir, "gif-other")); await NavClick(f, "csSettings"); await Shown(f, "settings");
         bool fresh = B(await JsIn(f, "settings", "(async () => { for (let i = 0; i < 40; i++) { if (/gif-other/.test(document.querySelector('#folderRows').textContent)) return true; await new Promise(r => setTimeout(r, 100)); } return false; })()"));
@@ -134,7 +134,7 @@ static partial class TestRunner
         await NavClick(f, "editor"); bool home = await Until(() => f.Tab == "editor", 3000) && B(await Ed(f, "busy && document.getElementById('editor').classList.contains('active')")); await NavClick(f, "projects"); await Wait(200); home &= f.Tab == "editor"; bool done = B(await Ed(f, "__until(() => !busy, 90000)")); await Wait(300);
         var made = Added(had, Store.VideoFolder()); double secs = made == null ? 0 : await Recorder.DurationOf(made);
         Check("MP4 내보내는 중: 메뉴는 막힘, 트레이로 앱 설정을 봤다가 [영상 편집]으로 돌아올 수 있고 끝까지 저장(4.5초 구간, 1.5배속 = 3초)", kept && during && home && done && made != null && Math.Abs(secs - 3) < .5 && Dn(await Ed(f, "__alerts.length")) == al, $"막힘 {kept} 중 {during} 돌아옴 {home} 끝 {done} {secs:F2}초 {made}");
-        var muxLog = Sn(await JsIn(f, "mux", "$('log').textContent")); Check("편집기 MP4 저장 진행 줄이 오디오 합성 기록에 안 섞임", muxLog.Contains("inline-mux.mp4") && !muxLog.Contains("capstudio-auto-mp4"), muxLog.Length);
+        var muxLog = Sn(await JsIn(f, "mux", "document.getElementById('log').textContent")); Check("편집기 MP4 저장 진행 줄이 오디오 합성 기록에 안 섞임", muxLog.Contains("inline-mux.mp4") && !muxLog.Contains("capstudio-auto-mp4"), muxLog.Length);
 
         // ---- 앱 설정을 보는 중에 녹화가 끝나면 편집 화면으로 돌아와 새 씬이 들어옴 ----
         var rec = Path.Combine(Store.WorkDir, "rec-inline.mp4"); File.Copy(clip, rec, true); Store.S.afterRecord = "editor"; App.AfterRecord("mp4", rec, false, new Size(640, 360));

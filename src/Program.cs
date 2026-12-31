@@ -10,6 +10,8 @@ static class Program
     public static bool Dev, TestMode, NoHotkeys, Minimized, TestUpdate;
     public static string TestName, TestOut;
     public static readonly ConcurrentBag<string> TempDirs = new();
+    /// <summary>사용자 폴더에 만드는 중인 임시 파일(합성 중 종료하면 여기서 지움)</summary>
+    public static readonly ConcurrentDictionary<string, bool> TempFiles = new();
     public static string Version => typeof(Program).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "0.0.0";
 
     static string dataArg;
@@ -107,7 +109,11 @@ static class Program
 
     public static void CleanTemp()
     {
-        while (TempDirs.TryTake(out var d)) { try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { } }
+        // 방금 끈 FFmpeg가 파일을 놓을 때까지 잠깐 다시 시도
+        int left = 40; // 다 합쳐 2초까지만
+        void Del(Func<bool> there, Action del) { while (there()) { try { del(); } catch { if (left-- <= 0) return; Thread.Sleep(50); } } }
+        foreach (var f in TempFiles.Keys) Del(() => File.Exists(f), () => File.Delete(f));
+        while (TempDirs.TryTake(out var d)) Del(() => Directory.Exists(d), () => Directory.Delete(d, true));
     }
 
     /// <summary>시험용: 작업 중 표시(CapStudio.Busy)를 N초 잡고 있다가 스스로 끝난다(설치 프로그램이 막는지 확인)</summary>
@@ -131,7 +137,7 @@ static class Program
             if (Store.FirstRun) Store.Save();
             Chk("설정 파일", File.Exists(Path.Combine(Store.DataDir, "settings.json")), "settings.json");
             Log.Info("selftest"); Chk("기록 쓰기", Directory.GetFiles(Log.Dir, "capstudio-*.log").Length > 0, Log.Dir);
-            var need = new[] { "editor.html", "mux.html", "mux.js", "bridge-adapter.js", "capstudio-ext.js", "editor-layout.js", "editor-cui.css", "fonts/pretendard.css", "fonts/Pretendard-Regular.ttf", "fonts/Pretendard-Medium.ttf", "annotate.html", "launcher.html", "settings.html", "cui.css", "common.js", "update.js", "update.css" };
+            var need = new[] { "editor.html", "mux.html", "mux.js", "bridge-adapter.js", "capstudio-ext.js", "editor-layout.js", "editor-cui.css", "fonts/pretendard.css", "fonts/Pretendard-Regular.ttf", "fonts/Pretendard-Medium.ttf", "annotate.html", "launcher.html", "settings.html", "watermark.html", "cui.css", "common.js", "update.js", "update.css" };
             var missing = need.Where(f => !File.Exists(Path.Combine(Store.UiDir, f))).ToArray();
             Chk("화면 파일", missing.Length == 0, missing.Length == 0 ? $"{need.Length}개" : "없음: " + string.Join(",", missing));
             var probe = Path.Combine(Store.WorkDir, "selftest-" + Guid.NewGuid().ToString("N")[..6] + ".tmp");

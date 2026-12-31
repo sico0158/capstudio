@@ -138,7 +138,7 @@ main{max-width:860px;padding:8px 24px 40px} /* 통합 창이 넓어도 값과 �
     <div class="row">
       <div class="k">위치</div>
       <div class="v"><span class="st" id="ffWhere"></span><span class="path mono" id="ffPath"></span></div>
-      <div class="act"><button type="button" class="btn sm" id="ffPick">직접 지정</button><span class="info" data-tip="이미 설치된 ffmpeg.exe 파일을 선택"></span></div>
+      <div class="act"><button type="button" class="btn sm" id="ffOpen" disabled>폴더 열기</button><button type="button" class="btn sm" id="ffPick">위치 변경</button><span class="info" data-tip="이미 설치된 ffmpeg.exe 파일을 선택"></span></div>
     </div>
     <div class="row">
       <div class="k">버전</div>
@@ -172,8 +172,8 @@ main{max-width:860px;padding:8px 24px 40px} /* 통합 창이 넓어도 값과 �
       <div class="v"><span class="check"><input type="checkbox" id="autoStart"></span></div>
     </div>
     <div class="row">
-      <div class="k"><span>데이터 폴더</span><span class="info" data-tip="설정과 기록이 저장되는 폴더"></span></div>
-      <div class="v"><span class="path mono" id="dataDir"></span></div>
+      <div class="k"><span>데이터 폴더</span><span class="info" data-tip="설정과 기록이 저장되는 폴더. 설치·업데이트·제거가 같은 위치를 사용하므로 변경할 수 없음"></span></div>
+      <div class="v"><span class="dflt">고정 위치</span><span class="path mono" id="dataDir"></span></div>
       <div class="act"><button type="button" class="btn sm" id="dataOpen">폴더 열기</button></div>
     </div>
   </section>
@@ -237,6 +237,7 @@ main{max-width:860px;padding:8px 24px 40px} /* 통합 창이 넓어도 값과 �
       cancelJob: async () => { if (st.cancel) st.cancel(); return true; },
       pickFfmpeg: async () => { st.ff = true; st.ffWhere = '설정 경로'; return readiness(); },
       pickFolder: async kind => { st.folders[kind] = 'D:\\CapStudio\\' + kind; return true; },
+      openFolder: async () => true,
       clearFolder: async kind => { st.folders[kind] = ''; return true; },
       update: async a => {
         const u = st.upd = st.upd || { supported: true, online: true, current: '0.2.1', auto: true, proxy: '', status: '', message: '', checkedAt: null, latest: null, hasNew: false, size: 0, phase: 'idle', got: 0, total: 0, staged: null, error: '', busy: null, banner: false, result: null };
@@ -283,6 +284,7 @@ main{max-width:860px;padding:8px 24px 40px} /* 통합 창이 넓어도 값과 �
     try { await fn(); } catch (e) { fail(e); }
     finally { sp.remove(); btn.classList.remove('busy'); btn.disabled = false; btn.style.width = ''; }
   }
+  function reveal(path) { Promise.resolve(cs.showInFolder(path)).then(ok => { if (ok === false) csUi.toast('폴더를 찾을 수 없습니다.', 'bad'); }).catch(fail); }
   function goTo(id) {
     const sec = document.getElementById(id); if (!sec) return;
     sec.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
@@ -483,11 +485,13 @@ main{max-width:860px;padding:8px 24px 40px} /* 통합 창이 넓어도 값과 �
       const dflt = el('span', 'dflt', '기본 위치'); const path = el('span', 'path mono'); const blocked = el('span', 'st warn', '쓰기 불가 · 앱 폴더에 저장'); blocked.hidden = true;
       v.append(dflt, path, blocked);
       const act = el('div', 'act');
-      const pick = el('button', 'btn sm', '변경'); pick.type = 'button';
-      const clear = el('button', 'btn sm danger', '해제'); clear.type = 'button';
+      const open = el('button', 'btn sm', '폴더 열기'); open.type = 'button'; open.dataset.act = 'open';
+      const pick = el('button', 'btn sm', '위치 변경'); pick.type = 'button'; pick.dataset.act = 'pick';
+      const clear = el('button', 'btn sm danger', '해제'); clear.type = 'button'; clear.dataset.act = 'clear';
+      open.addEventListener('click', () => busy(open, async () => { const r = await cs.openFolder(kind); if (r && r.fallback) csUi.toast('연결된 폴더를 사용할 수 없어 대신 저장되는 폴더를 열었습니다.', 'bad'); await changeFolder(async () => {}); }));
       pick.addEventListener('click', () => busy(pick, () => changeFolder(() => cs.pickFolder(kind))).then(paintFolders));
       clear.addEventListener('click', () => busy(clear, () => changeFolder(() => cs.clearFolder(kind))).then(paintFolders));
-      act.append(pick, clear);
+      act.append(open, pick, clear);
       row.append(el('div', 'k', name), v, act); box.append(row);
       folderRows.set(kind, { dflt, path, clear, blocked });
     });
@@ -517,9 +521,10 @@ main{max-width:860px;padding:8px 24px 40px} /* 통합 창이 넓어도 값과 �
     const where = $('#ffWhere');
     where.textContent = ff.where || (found ? '' : '없음');
     where.className = 'st' + (found ? '' : ' warn');
-    $('#ffPath').textContent = ff.path || '';
+    $('#ffPath').textContent = ff.path || ''; $('#ffOpen').disabled = !found;
     $('#ffVer').textContent = ff.version || '없음';
   }
+  $('#ffOpen').addEventListener('click', () => reveal((R && R.ffmpeg && R.ffmpeg.path) || ''));
   $('#ffPick').addEventListener('click', e => busy(e.currentTarget, async () => {
     R = await cs.pickFfmpeg();
     resize(secReady, paintReady);
@@ -580,9 +585,7 @@ main{max-width:860px;padding:8px 24px 40px} /* 통합 창이 넓어도 값과 �
     try { S = await cs.setAutoStart(e.target.checked); } catch (err) { fail(err); }
     paintProgram();
   });
-  $('#dataOpen').addEventListener('click', () => {
-    Promise.resolve(cs.showInFolder((S && S.dataDir) || '')).then(ok => { if (ok === false) csUi.toast('폴더를 찾을 수 없습니다.', 'bad'); }).catch(fail);
-  });
+  $('#dataOpen').addEventListener('click', () => reveal((S && S.dataDir) || ''));
 
   // ================= 전체 다시 불러 그리기 =================
   function paintAll() {

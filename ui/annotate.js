@@ -1,6 +1,7 @@
 // CapStudio 캡처 그림 편집 창(화면 이름 "편집").
 // 도형은 벡터 목록(원본 이미지 픽셀 좌표)으로 들고 있다가 화면과 내보내기에서 같은 drawShape로 그린다.
 // 모자이크·블러는 바탕을 고치지 않고 patch 조각으로 도형 목록에 넣어 다른 도형보다 먼저(아래에) 그린다. 바탕 캔버스(base)를 바꾸는 것은 자르기뿐이다.
+// 편집이 하나 끝날 때마다(record·undo·redo) 합성한 그림을 클립보드에 자동으로 넣는다(아래 '자동 복사').
 // 지우개와 자르기 '지우기'는 도형마다 지운 자리(s.erases)를 붙여 그릴 때 뺀다. 되돌리기는 명령(undo/redo 쌍) 목록으로 한다.
 (function () {
   'use strict';
@@ -36,7 +37,7 @@
     });
     api = {
       getInit: async () => ({ image: await pattern(), path: null, name: '개발확인' }),
-      copyImageToClipboard: async () => {},
+      copyImageToClipboard: async () => {}, autoCopyImage: async () => true, clipEdited: () => {}, clipTyped: () => {}, clipFlushed: () => {}, on: () => {}, recapture: async () => {},
       saveCapture: async (png, opt) => ({ output: 'C:/개발확인/' + ((opt && opt.name) || '개발확인.png') }),
       pinImage: async () => { window.csUi.toast('핀 고정됨'); },
       closeWindow: () => {},
@@ -46,6 +47,7 @@
   // ---- 상태 ----
   const S = { tool: 'rect', color: '#ff3b30', width: 4, fontSize: 24, fill: 'none' }; // localStorage에 남기는 값
   let base = null;            // 바탕 캔버스(원본 해상도). 자르기 남기기는 새 캔버스로 바꾸고 지우기는 그 자리만 비우거나 칠한다
+  let baseRev = 0;            // base 내용·크기가 바뀔 때마다 증가(WebGL 텍스처 갱신 판별용)
   let initName = '캡처';
   const shapes = [];
   let selected = null;
@@ -53,6 +55,9 @@
   let cropBox = null;         // 적용을 기다리는 자르기 영역 {x,y,w,h}
   let editor = null;          // 텍스트 입력 중: {el,x,y,color,fs}
   let pan = null, space = false, hoverHit = false, hoverCrop = '', mouse = null, busy = false, raf = 0;
+  let suppressCtx = 0;        // 우클릭 패닝 직후 캔버스 밖(도구 줄 등)에서 떼어 올라오는 contextmenu 차단 시각
+  let lastDpr = window.devicePixelRatio || 1;
+  let renderMode = 'exact';   // 시험·진단용: exact · webgl-cas · webgl-pixel · canvas2d
   const view = { scale: 1, tx: 0, ty: 0, auto: true }; // 이미지 → 화면: 화면 = 이미지 * scale + (tx,ty)
   const undoStack = [], redoStack = [];
 
@@ -121,7 +126,9 @@
         s.str.split('\n').forEach((ln, i) => c.fillText(ln, s.x, s.y + lh * (i + 0.5)));
         break;
       }
-      case 'patch': c.drawImage(s.img, s.x, s.y, s.w, s.h); break;
+      case 'patch':
+        c.imageSmoothingEnabled = s.kind !== 'mosaic'; c.imageSmoothingQuality = 'high';
+        c.drawImage(s.img, s.x, s.y, s.w, s.h); break;
     }
     c.restore();
   }
@@ -292,18 +299,18 @@
   // ---- 되돌리기·다시 실행 ----
   function record(cmd) { // 이미 적용한 일을 기록
     undoStack.push(cmd); if (undoStack.length > HISTORY_MAX) undoStack.shift();
-    redoStack.length = 0; changed();
+    redoStack.length = 0; edited(); changed();
   }
   function commit(cmd) { cmd.redo(); record(cmd); }
   function undo() {
     commitText(); cancelAction(); cropBox = null;
     const c = undoStack.pop(); if (!c) { changed(); return; }
-    c.undo(); redoStack.push(c); changed();
+    c.undo(); redoStack.push(c); edited(); changed();
   }
   function redo() {
     commitText(); cancelAction(); cropBox = null;
     const c = redoStack.pop(); if (!c) { changed(); return; }
-    c.redo(); undoStack.push(c); changed();
+    c.redo(); undoStack.push(c); edited(); changed();
   }
   function changed() {
     if (selected && !shapes.includes(selected)) selected = null;
@@ -383,8 +390,8 @@
     const old = base, nb = mk(b.w, b.h);
     nb.getContext('2d').drawImage(old, -b.x, -b.y);
     commit({
-      redo() { base = nb; for (const s of shapes) translate(s, -b.x, -b.y); fit(); },
-      undo() { base = old; for (const s of shapes) translate(s, b.x, b.y); fit(); },
+      redo() { base = nb; baseRev++; for (const s of shapes) translate(s, -b.x, -b.y); fit(); },
+      undo() { base = old; baseRev++; for (const s of shapes) translate(s, b.x, b.y); fit(); },
     });
   }
   function fillValue() { return { none: null, white: '#ffffff', black: '#000000', color: S.color }[S.fill]; }
@@ -394,15 +401,15 @@
     const target = base, color = fillValue(), before = copyRegion(target, r), after = mk(r.w, r.h), cut = eraseCmd({ rect: r });
     if (color) { const c = after.getContext('2d'); c.fillStyle = color; c.fillRect(0, 0, r.w, r.h); }
     commit({
-      redo() { putRegion(target, r, after); if (cut) cut.redo(); },
-      undo() { putRegion(target, r, before); if (cut) cut.undo(); },
+      redo() { putRegion(target, r, after); baseRev++; if (cut) cut.redo(); },
+      undo() { putRegion(target, r, before); baseRev++; if (cut) cut.undo(); },
     });
   }
-  function cropScreen(b) { const s = view.scale; return { x: b.x * s + view.tx, y: b.y * s + view.ty, w: b.w * s, h: b.h * s }; }
+  function cropScreen(b) { const s = view.scale; return { x: b.x * s + snapTx(), y: b.y * s + snapTy(), w: b.w * s, h: b.h * s }; }
   /** 이미지 좌표 p에 있는 것: 손잡이 이름, 안쪽이면 'move', 바깥이면 ''. 손잡이는 화면에서 8px 안이고 여럿이면 가까운 것 */
   function cropPart(p) {
     if (!cropBox) return '';
-    const b = cropScreen(cropBox), x = p.x * view.scale + view.tx, y = p.y * view.scale + view.ty; let best = '', near = Infinity;
+    const b = cropScreen(cropBox), x = p.x * view.scale + snapTx(), y = p.y * view.scale + snapTy(); let best = '', near = Infinity;
     for (const k in HANDLES) {
       const dx = Math.abs(x - b.x - b.w * HANDLES[k][0]), dy = Math.abs(y - b.y - b.h * HANDLES[k][1]), d = Math.hypot(dx, dy);
       if (dx <= 8 && dy <= 8 && d < near) { best = k; near = d; }
@@ -510,8 +517,8 @@
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); }
       else if (e.key === 'Escape') { e.preventDefault(); cancelText(); }
     });
-    el.addEventListener('input', sizeEditor);
-    el.addEventListener('blur', () => commitText());
+    el.addEventListener('input', () => { sizeEditor(); api.clipTyped(); });
+    el.addEventListener('blur', () => commitText(true));
     placeEditor(); sizeEditor();
     el.focus({ preventScroll: true });
   }
@@ -524,34 +531,247 @@
   function placeEditor() {
     if (!editor) return;
     const st = editor.el.style;
-    st.left = (editor.x * view.scale + view.tx) + 'px'; st.top = (editor.y * view.scale + view.ty) + 'px';
+    st.left = (editor.x * view.scale + snapTx()) + 'px'; st.top = (editor.y * view.scale + snapTy()) + 'px';
     st.fontSize = (editor.fs * view.scale) + 'px'; st.color = editor.color; st.caretColor = editor.color;
   }
-  function commitText() {
+  /** late: 사용자가 직접 끝낸 것이 아니라 창을 벗어나거나 닫혀서 확정됨. 편집한 때는 마지막으로 글자를 친 때로 친다(그 뒤 다른 곳에서 복사한 것을 덮지 않게) */
+  function commitText(late) {
     const e = editor; if (!e) return;
     editor = null;
     const str = e.el.value.replace(/\s+$/, '');
     e.el.remove();
-    if (str.trim()) addShape({ type: 'text', x: e.x, y: e.y, str, color: e.color, fs: e.fs });
+    if (str.trim()) { auto.late = late === true; try { addShape({ type: 'text', x: e.x, y: e.y, str, color: e.color, fs: e.fs }); } finally { auto.late = false; } }
     else requestRender();
   }
   function cancelText() { const e = editor; if (!e) return; editor = null; e.el.remove(); requestRender(); }
 
-  // ---- 화면 ----
+  // ---- 화면 · 고화질 확대 보간(WebGL2 Anti-Ringing Catmull-Rom + CAS / 800%+ Sharp Pixel) ----
+  const curDpr = () => window.devicePixelRatio || 1;
+  const snapTx = () => { const d = curDpr(); return Math.round(view.tx * d) / d; };
+  const snapTy = () => { const d = curDpr(); return Math.round(view.ty * d) / d; };
+
+  function clampView() {
+    if (!base) return false;
+    const W = stage.clientWidth, H = stage.clientHeight;
+    if (!W || !H) return false;
+    const iw = base.width * view.scale, ih = base.height * view.scale;
+    const keepX = Math.min(iw, W * 0.5, 64), keepY = Math.min(ih, H * 0.5, 64);
+    const nx = clamp(view.tx, keepX - iw, W - keepX), ny = clamp(view.ty, keepY - ih, H - keepY);
+    const hit = nx !== view.tx || ny !== view.ty;
+    view.tx = nx; view.ty = ny;
+    return hit;
+  }
   function fit() {
     const W = stage.clientWidth, H = stage.clientHeight;
     if (!base || !W || !H) return;
-    const pad = 24;
-    view.scale = clamp(Math.min(1, (W - pad * 2) / base.width, (H - pad * 2) / base.height), 0.02, 1);
-    view.tx = Math.round((W - base.width * view.scale) / 2); view.ty = Math.round((H - base.height * view.scale) / 2);
-    view.auto = true; requestRender();
+    const dpr = curDpr(), pad = 24, one = 1 / dpr;
+    // 100% = 이미지 1픽셀 : 물리 화면 1픽셀(125%·150% Windows 배율에서도 기본 표시가 강제 확대·흐려지지 않게)
+    view.scale = clamp(Math.min(one, (W - pad * 2) / base.width, (H - pad * 2) / base.height), 0.02 / dpr, one);
+    view.tx = Math.round(((W - base.width * view.scale) / 2) * dpr) / dpr;
+    view.ty = Math.round(((H - base.height * view.scale) / 2) * dpr) / dpr;
+    view.auto = true; lastDpr = dpr; requestRender();
   }
   function zoomAt(cx, cy, f) {
-    const ns = clamp(view.scale * f, 0.05, 32), k = ns / view.scale;
+    const dpr = curDpr(), one = 1 / dpr;
+    let ns = clamp(view.scale * f, 0.05 / dpr, 32 / dpr);
+    // 100%(물리 1:1)에 가까워지거나 가로지를 때만 스냅(정밀 터치패드 소폭 확대에서 100%에 갇히지 않게)
+    if ((Math.abs(ns - one) < Math.abs(view.scale - one) || (view.scale - one) * (ns - one) < 0)
+        && Math.abs(ns - one) <= one * 0.025) ns = one;
+    const k = ns / view.scale;
     view.tx = cx - (cx - view.tx) * k; view.ty = cy - (cy - view.ty) * k; view.scale = ns; view.auto = false;
-    requestRender();
+    clampView(); requestRender();
   }
-  const toImg = (cx, cy) => ({ x: (cx - view.tx) / view.scale, y: (cy - view.ty) / view.scale });
+  const toImg = (cx, cy) => ({ x: (cx - snapTx()) / view.scale, y: (cy - snapTy()) / view.scale });
+
+  // WebGL2 고화질 업스케일러: 확대 시 보이는 영역만 GPU에서 16-tap Anti-Ringing Catmull-Rom + AMD CAS(101~799%) 또는 균일 Sharp Pixel(800%+)로 렌더한다
+  // #cv는 2D 캔버스를 유지하고, WebGL2가 없거나 텍스처 한도를 넘으면 Canvas2D로 안전하게 폴백한다
+  const scaler = (() => {
+    let gl = null, c = null, dead = false, lost = false, maxTex = 0;
+    let pCubic = null, pCas = null, pPixel = null;
+    let uCubic = null, uCas = null, uPixel = null;
+    let srcTex = null, midTex = null, fbo = null, vao = null;
+    let uploadedRev = -1, mw = 0, mh = 0;
+    const VS = `#version 300 es
+      out vec2 vUv;
+      void main() {
+        vec2 p = vec2((gl_VertexID & 1) * 2 - 1, (gl_VertexID >> 1) * 2 - 1);
+        vUv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+        gl_Position = vec4(p, 0.0, 1.0);
+      }`;
+    const FS_CUBIC = `#version 300 es
+      precision highp float;
+      uniform sampler2D uTex;
+      uniform vec2 uTexSize;
+      uniform vec4 uRect;
+      in vec2 vUv;
+      out vec4 oCol;
+      vec4 w4(float f) {
+        float f2 = f * f, f3 = f2 * f;
+        return vec4(-0.5*f3 + f2 - 0.5*f, 1.5*f3 - 2.5*f2 + 1.0, -1.5*f3 + 2.0*f2 + 0.5*f, 0.5*f3 - 0.5*f2);
+      }
+      vec4 sTex(vec2 p) { return texture(uTex, (clamp(p, vec2(0.0), uTexSize - 1.0) + 0.5) / uTexSize); }
+      void main() {
+        vec2 pos = uRect.xy + vUv * uRect.zw - 0.5;
+        vec2 i = floor(pos), f = pos - i;
+        vec4 wx = w4(f.x), wy = w4(f.y);
+        vec4 c00 = sTex(i + vec2(-1.0, -1.0)), c10 = sTex(i + vec2(0.0, -1.0)), c20 = sTex(i + vec2(1.0, -1.0)), c30 = sTex(i + vec2(2.0, -1.0));
+        vec4 c01 = sTex(i + vec2(-1.0,  0.0)), c11 = sTex(i + vec2(0.0,  0.0)), c21 = sTex(i + vec2(1.0,  0.0)), c31 = sTex(i + vec2(2.0,  0.0));
+        vec4 c02 = sTex(i + vec2(-1.0,  1.0)), c12 = sTex(i + vec2(0.0,  1.0)), c22 = sTex(i + vec2(1.0,  1.0)), c32 = sTex(i + vec2(2.0,  1.0));
+        vec4 c03 = sTex(i + vec2(-1.0,  2.0)), c13 = sTex(i + vec2(0.0,  2.0)), c23 = sTex(i + vec2(1.0,  2.0)), c33 = sTex(i + vec2(2.0,  2.0));
+        vec4 r0 = c00*wx.x + c10*wx.y + c20*wx.z + c30*wx.w;
+        vec4 r1 = c01*wx.x + c11*wx.y + c21*wx.z + c31*wx.w;
+        vec4 r2 = c02*wx.x + c12*wx.y + c22*wx.z + c32*wx.w;
+        vec4 r3 = c03*wx.x + c13*wx.y + c23*wx.z + c33*wx.w;
+        vec4 col = r0*wy.x + r1*wy.y + r2*wy.z + r3*wy.w;
+        // Anti-ringing: 내부 2x2 이웃 범위로 제한해 글자·선 주변 할로(링잉)를 원천 차단
+        vec4 lo = min(min(c11, c21), min(c12, c22));
+        vec4 hi = max(max(c11, c21), max(c12, c22));
+        oCol = clamp(col, lo, hi);
+      }`;
+    const FS_CAS = `#version 300 es
+      precision highp float;
+      uniform sampler2D uTex;
+      uniform vec2 uSize;
+      uniform float uSharp;
+      uniform float uRad;
+      in vec2 vUv;
+      out vec4 oCol;
+      void main() {
+        vec2 p = vec2(vUv.x, 1.0 - vUv.y) * uSize, inv = 1.0 / uSize;
+        vec4 e = texture(uTex, p * inv);
+        vec4 b = texture(uTex, (p + vec2( 0.0, -uRad)) * inv);
+        vec4 d = texture(uTex, (p + vec2(-uRad,  0.0)) * inv);
+        vec4 f = texture(uTex, (p + vec2( uRad,  0.0)) * inv);
+        vec4 h = texture(uTex, (p + vec2( 0.0,  uRad)) * inv);
+        // 투명 경계(비운 자리)에서는 프리멀티플라이 RGB가 0으로 떨어지므로 샤프닝을 건너뛰어 검은 테두리를 막는다
+        float minA = min(min(min(d.a, e.a), min(f.a, b.a)), h.a);
+        if (minA < 0.99) { oCol = e; return; }
+        vec3 mn = min(min(min(d.rgb, e.rgb), min(f.rgb, b.rgb)), h.rgb);
+        vec3 mx = max(max(max(d.rgb, e.rgb), max(f.rgb, b.rgb)), h.rgb);
+        vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
+        vec3 w = amp * (-1.0 / mix(8.0, 5.0, uSharp));
+        vec3 outRgb = (b.rgb * w + d.rgb * w + f.rgb * w + h.rgb * w + e.rgb) / (1.0 + 4.0 * w);
+        oCol = vec4(clamp(outRgb, mn, mx), e.a);
+      }`;
+    const FS_PIXEL = `#version 300 es
+      precision highp float;
+      uniform sampler2D uTex;
+      uniform vec2 uTexSize;
+      uniform vec4 uRect;
+      uniform float uScale;
+      in vec2 vUv;
+      out vec4 oCol;
+      void main() {
+        // 800%+ 픽셀 관찰 모드: 텍셀 중심(pos - 0.5) 기준으로 샘플해 2x2 평균 블러·0.5px 어긋남 없이 균일한 픽셀 블록을 그린다
+        vec2 pos = uRect.xy + vUv * uRect.zw - 0.5;
+        vec2 i = floor(pos);
+        vec2 f = clamp((pos - i - 0.5) * uScale + 0.5, 0.0, 1.0);
+        vec2 uv = (clamp(i + f, vec2(0.0), uTexSize - 1.0) + 0.5) / uTexSize;
+        oCol = texture(uTex, uv);
+      }`;
+
+    function compile(type, src) {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader');
+      return s;
+    }
+    function link(fsrc) {
+      const p = gl.createProgram(), vs = compile(gl.VERTEX_SHADER, VS), fs = compile(gl.FRAGMENT_SHADER, fsrc);
+      gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
+      gl.deleteShader(vs); gl.deleteShader(fs);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'program');
+      return p;
+    }
+    function mkTex() {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    }
+    function initGl() {
+      if (dead || lost) return false;
+      if (gl) return true;
+      try {
+        if (!c) {
+          c = document.createElement('canvas');
+          c.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; gl = null; uploadedRev = -1; mw = mh = 0; });
+          c.addEventListener('webglcontextrestored', () => { lost = false; requestRender(); });
+        }
+        gl = c.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false });
+        if (!gl) { dead = true; return false; }
+        maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+        pCubic = link(FS_CUBIC); pCas = link(FS_CAS); pPixel = link(FS_PIXEL);
+        uCubic = { tex: gl.getUniformLocation(pCubic, 'uTex'), size: gl.getUniformLocation(pCubic, 'uTexSize'), rect: gl.getUniformLocation(pCubic, 'uRect') };
+        uCas = { tex: gl.getUniformLocation(pCas, 'uTex'), size: gl.getUniformLocation(pCas, 'uSize'), sharp: gl.getUniformLocation(pCas, 'uSharp'), rad: gl.getUniformLocation(pCas, 'uRad') };
+        uPixel = { tex: gl.getUniformLocation(pPixel, 'uTex'), size: gl.getUniformLocation(pPixel, 'uTexSize'), rect: gl.getUniformLocation(pPixel, 'uRect'), scale: gl.getUniformLocation(pPixel, 'uScale') };
+        srcTex = mkTex(); midTex = mkTex(); fbo = gl.createFramebuffer();
+        vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+        uploadedRev = -1; mw = mh = 0;
+        return true;
+      } catch (e) { dead = true; gl = null; return false; }
+    }
+    return {
+      draw(ctx, dx, dy, physScale, pw, ph, piw, pih) {
+        if (!base || !initGl() || base.width > maxTex || base.height > maxTex) return false;
+        const vx0 = Math.max(0, dx), vy0 = Math.max(0, dy);
+        const vx1 = Math.min(pw, dx + piw), vy1 = Math.min(ph, dy + pih);
+        const vw = vx1 - vx0, vh = vy1 - vy0;
+        if (vw <= 0 || vh <= 0) return true;
+        if (uploadedRev !== baseRev) {
+          gl.bindTexture(gl.TEXTURE_2D, srcTex);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, base);
+          uploadedRev = baseRev;
+        }
+        if (c.width !== vw || c.height !== vh) { c.width = vw; c.height = vh; }
+        const sx = (vx0 - dx) / physScale, sy = (vy0 - dy) / physScale, sw = vw / physScale, sh = vh / physScale;
+        gl.viewport(0, 0, vw, vh);
+        gl.bindVertexArray(vao);
+        if (physScale >= 8) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.useProgram(pPixel);
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, srcTex);
+          gl.uniform1i(uPixel.tex, 0);
+          gl.uniform2f(uPixel.size, base.width, base.height);
+          gl.uniform4f(uPixel.rect, sx, sy, sw, sh);
+          gl.uniform1f(uPixel.scale, physScale);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          renderMode = 'webgl-pixel';
+        } else {
+          if (mw !== vw || mh !== vh) {
+            mw = vw; mh = vh;
+            gl.bindTexture(gl.TEXTURE_2D, midTex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, vw, vh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, midTex, 0);
+          }
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+          gl.useProgram(pCubic);
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, srcTex);
+          gl.uniform1i(uCubic.tex, 0);
+          gl.uniform2f(uCubic.size, base.width, base.height);
+          gl.uniform4f(uCubic.rect, sx, sy, sw, sh);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.useProgram(pCas);
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, midTex);
+          gl.uniform1i(uCas.tex, 0);
+          gl.uniform2f(uCas.size, vw, vh);
+          gl.uniform1f(uCas.sharp, clamp(0.65 + (physScale - 1) * 0.15, 0.65, 0.92));
+          gl.uniform1f(uCas.rad, clamp(physScale * 0.5, 1.0, 2.0));
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          renderMode = 'webgl-cas';
+        }
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(c, 0, 0, vw, vh, vx0, vy0, vw, vh);
+        return true;
+      },
+    };
+  })();
+
   function requestRender() { if (!raf) raf = requestAnimationFrame(render); }
   function dashRect(x, y, w, h, color) {
     g.setLineDash([]); g.lineWidth = 1; g.strokeStyle = V.page; g.strokeRect(x, y, w, h);
@@ -559,30 +779,51 @@
   }
   function render() {
     raf = 0;
-    const W = stage.clientWidth, H = stage.clientHeight, dpr = window.devicePixelRatio || 1;
+    const W = stage.clientWidth, H = stage.clientHeight, dpr = curDpr();
+    if (base && dpr !== lastDpr) {
+      if (view.auto) { fit(); return; }
+      view.scale *= lastDpr / dpr; lastDpr = dpr; clampView();
+    }
     const pw = Math.max(1, Math.round(W * dpr)), ph = Math.max(1, Math.round(H * dpr));
     if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    $('zoom').textContent = Math.round(view.scale * 100) + '%';
+    $('zoom').textContent = Math.round(view.scale * dpr * 100) + '%';
     if (!base) return;
-    const sc = view.scale, iw = base.width * sc, ih = base.height * sc;
-    g.imageSmoothingEnabled = sc < 2; g.imageSmoothingQuality = 'high';
-    g.save(); g.translate(view.tx, view.ty); g.fillStyle = checker(); g.fillRect(0, 0, iw, ih); g.restore();
-    g.drawImage(base, view.tx, view.ty, iw, ih);
-    g.save(); g.beginPath(); g.rect(view.tx, view.ty, iw, ih); g.clip();
-    g.translate(view.tx, view.ty); g.scale(sc, sc);
+    const sc = view.scale, physScale = sc * dpr;
+    const dx = Math.round(view.tx * dpr), dy = Math.round(view.ty * dpr);
+    const rx = dx / dpr, ry = dy / dpr;
+    const piw = Math.max(1, Math.round(base.width * physScale)), pih = Math.max(1, Math.round(base.height * physScale));
+    const iw = piw / dpr, ih = pih / dpr;
+    g.save(); g.translate(rx, ry); g.fillStyle = checker(); g.fillRect(0, 0, iw, ih); g.restore();
+    // 바탕 그림은 물리 픽셀 정수 좌표로 그려 1:1 서브픽셀 흐림을 막고, 확대 시 WebGL2 고화질 보간을 쓴다
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+    if (Math.abs(physScale - 1) < 1e-4) {
+      g.imageSmoothingEnabled = false;
+      g.drawImage(base, dx, dy, base.width, base.height);
+      renderMode = 'exact';
+    } else if (physScale > 1 && scaler.draw(g, dx, dy, physScale, pw, ph, piw, pih)) {
+      // renderMode는 scaler.draw 안에서 설정됨
+    } else {
+      g.imageSmoothingEnabled = physScale < 8; g.imageSmoothingQuality = 'high';
+      g.drawImage(base, dx, dy, piw, pih);
+      renderMode = 'canvas2d';
+    }
+    g.restore();
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.save(); g.beginPath(); g.rect(rx, ry, iw, ih); g.clip();
+    g.translate(rx, ry); g.scale(sc, sc);
     const n = drawAll(g, action && action.kind === 'erase' ? action.e : null);
     if (action && action.kind === 'draw') drawShape(g, action.shape, n + 1);
     g.restore();
-    g.lineWidth = 1; g.strokeStyle = V.border; g.strokeRect(Math.round(view.tx) - 0.5, Math.round(view.ty) - 0.5, Math.round(iw) + 1, Math.round(ih) + 1);
-    const box = r => [Math.round(r.x * sc + view.tx) + 0.5, Math.round(r.y * sc + view.ty) + 0.5, Math.round(r.w * sc), Math.round(r.h * sc)];
+    g.lineWidth = 1; g.strokeStyle = V.border; g.strokeRect(Math.round(rx) - 0.5, Math.round(ry) - 0.5, Math.round(iw) + 1, Math.round(ih) + 1);
+    const box = r => [Math.round(r.x * sc + rx) + 0.5, Math.round(r.y * sc + ry) + 0.5, Math.round(r.w * sc), Math.round(r.h * sc)];
     if (selected) { const b = bbox(selected), q = 4 / sc; dashRect(...box({ x: b.x - q, y: b.y - q, w: b.w + q * 2, h: b.h + q * 2 }), V.focus); }
     if (action && action.kind === 'area') dashRect(...box(clipRect(action.start, action.end)), V.fg);
     const crop = action && action.kind === 'crop' ? clipRect(action.start, action.end) : cropBox;
     if (crop) {
       const [x, y, w, h] = box(crop);
       g.save(); g.globalAlpha = 0.6; g.fillStyle = V.page;
-      g.beginPath(); g.rect(view.tx, view.ty, iw, ih); g.rect(x, y, w, h); g.fill('evenodd'); g.restore();
+      g.beginPath(); g.rect(rx, ry, iw, ih); g.rect(x, y, w, h); g.fill('evenodd'); g.restore();
       dashRect(x, y, w, h, V.fg);
       if (crop === cropBox) for (const k in HANDLES) {
         const hx = Math.round(x + w * HANDLES[k][0]) - 4, hy = Math.round(y + h * HANDLES[k][1]) - 4;
@@ -614,7 +855,7 @@
     mark($('fills'), 'fill', S.fill); $('fillColor').style.setProperty('--c', S.color);
     mark($('tools'), 'tool', S.tool); mark($('colors'), 'color', S.color); mark($('widths'), 'w', S.width); mark($('sizes'), 'fs', S.fontSize);
     $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
-    for (const id of ['copy', 'save', 'saveAs', 'pin']) $(id).disabled = busy || !base;
+    for (const id of ['recapture', 'copy', 'save', 'saveAs', 'pin']) $(id).disabled = busy || !base;
     const bar = $('cropbar');
     if (cropBox) { placeCropBar(); bar.dataset.open = ''; bar.inert = false; }
     else { delete bar.dataset.open; bar.inert = true; }
@@ -669,18 +910,87 @@
   async function run(fn) {
     if (busy || !base) return;
     busy = true; updateUi();
-    try { await fn(await exportBlob()); }
+    try { commitText(); const n = auto.edit; await fn(await exportBlob(), n); }
     catch (e) { if (!(e && e.cancelled)) window.csUi.toast((e && e.message) || String(e), 'bad'); }
     finally { busy = false; updateUi(); }
   }
-  const doCopy = () => run(async png => { await api.copyImageToClipboard(png); window.csUi.toast('복사됨'); });
-  const doSave = ask => run(async png => {
+  function doCopy() {
+    if (busy || !base) return;
+    auto.manual = run(async (png, n) => {
+      if (auto.job) await auto.job; // 먼저 보낸 자동 복사가 늦게 들어가 이 그림을 덮지 않게
+      await api.copyImageToClipboard(png); auto.done = n; window.csUi.toast('복사됨');
+      if (auto.edit > n) arm(); // 만드는 사이에 끝낸 편집은 이어서 자동 복사
+    }).finally(() => { auto.manual = null; });
+  }
+  let saved = 0; // 파일로 저장한 마지막 편집 번호. 그 뒤 편집이 있으면 [새 캡처] 뒤에도 이 창을 남긴다
+  async function doRecapture() {
+    if (busy || !base) return;
+    busy = true; updateUi();
+    try { cancelAction(); await flushAuto(); await api.recapture(auto.edit > saved && undoStack.length + redoStack.length > 0); }
+    catch (e) { window.csUi.toast((e && e.message) || String(e), 'bad'); }
+    finally { busy = false; updateUi(); }
+  }
+  const doSave = ask => run(async (png, n) => {
     const opt = { name: initName + '.png' }; if (ask) opt.ask = true;
     const r = await api.saveCapture(png, opt);
     if (!r || r.cancelled) return;
+    saved = Math.max(saved, n);
     window.csUi.toast(fileName(r.output) + ' 저장됨');
   });
   const doPin = () => run(png => api.pinImage(png));
+
+  // ---- 자동 복사 ----
+  // 편집이 끝나고 AUTO_MS 동안 새 편집이 없으면 마지막 모습 하나만 클립보드에 넣는다. 창을 벗어나거나 닫을 때는 기다리지 않고 바로 넣는다.
+  // 편집 번호(edit)가 넣은 번호(done)보다 클 때만 넣으므로 편집하지 않은 창은 클립보드를 건드리지 않는다. 편집 뒤에 다른 곳에서 복사한 것은 프로그램(Clip.Auto)이 가려내 덮지 않는다
+  const AUTO_MS = 150;
+  const auto = { edit: 0, done: 0, timer: 0, job: null, manual: null, late: false, urgent: 0, worker: null, wait: null };
+  function edited() { auto.edit++; api.clipEdited(auto.late); encoder(); arm(); }
+  function arm() { clearTimeout(auto.timer); auto.timer = setTimeout(() => { if (action || auto.job || auto.manual) arm(); else pump(); }, AUTO_MS); } // 끄는 중에는 화면이 끊기지 않게 놓을 때까지 미룬다
+  function pump() {
+    clearTimeout(auto.timer);
+    if (!auto.job) auto.job = copyAuto().catch(e => { window.csUi.toast((e && e.message) || String(e), 'bad'); }).finally(() => { auto.job = null; });
+    return auto.job;
+  }
+  async function copyAuto() {
+    while (auto.done < auto.edit) {
+      const n = auto.edit, png = await snapshot();
+      if (n === auto.edit) { await api.autoCopyImage(png); auto.done = Math.max(auto.done, n); } // 만드는 사이 새 편집이 있었으면 옛 그림은 버린다
+      if (!auto.urgent) { if (auto.done < auto.edit) arm(); return; }
+    }
+  }
+  /** 아직 안 넣은 편집이 있으면 바로 넣고 끝날 때까지 기다린다(입력 중인 텍스트는 확정). 없으면 아무 일도 안 한다 */
+  async function flushAuto() {
+    commitText(true);
+    auto.urgent++;
+    try { if (auto.manual) await auto.manual; if (auto.job) await auto.job; if (auto.done < auto.edit) await pump(); } finally { auto.urgent--; }
+  }
+  function encoder() { // PNG 만들기는 따로 도는 일꾼에 맡긴다: 화면이 안 끊기고, 창이 가려지거나 최소화돼도 늦어지지 않는다(canvas.toBlob은 화면이 한가할 때만 돈다)
+    if (auto.worker !== null) return auto.worker;
+    try {
+      const code = "onmessage = async e => { try { const c = new OffscreenCanvas(e.data.width, e.data.height); c.getContext('bitmaprenderer').transferFromImageBitmap(e.data); postMessage(await c.convertToBlob({ type: 'image/png' })); } catch (x) { postMessage(String(x)); } };";
+      const w = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      const end = v => { const f = auto.wait; auto.wait = null; if (f) f(v); };
+      w.onmessage = e => end(e.data); w.onerror = () => { auto.worker = false; end(null); };
+      auto.worker = w;
+    } catch (e) { auto.worker = false; }
+    return auto.worker;
+  }
+  /** 지금까지 끝난 편집만 담은 PNG. 화면에서 끌고 있는 도형은 끌기 전 자리로 그리고, 입력 중인 텍스트는 건드리지 않는다 */
+  async function snapshot() {
+    const out = new OffscreenCanvas(base.width, base.height), c = out.getContext('2d');
+    const a = action && action.kind === 'move' ? action : null, now = a && geom(a.s);
+    c.drawImage(base, 0, 0);
+    if (a) setGeom(a.s, a.before);
+    try { drawAll(c, null); } finally { if (a) setGeom(a.s, now); }
+    const w = encoder();
+    if (w) {
+      const bmp = out.transferToImageBitmap(), r = await new Promise(done => { auto.wait = done; w.postMessage(bmp, [bmp]); });
+      if (r instanceof Blob) return r;
+      api.log && api.log('자동 복사 일꾼 실패 ' + r); auto.worker = false;
+      return snapshot();
+    }
+    return out.convertToBlob({ type: 'image/png' });
+  }
 
   // ---- 입력 연결 ----
   function wire() {
@@ -693,6 +1003,7 @@
     $('sizes').addEventListener('click', e => { const b = e.target.closest('button[data-fs]'); if (b) setFontSize(Number(b.dataset.fs)); });
     $('undo').addEventListener('click', undo); $('redo').addEventListener('click', redo);
     $('zoom').addEventListener('click', fit);
+    $('recapture').addEventListener('click', doRecapture);
     $('copy').addEventListener('click', doCopy); $('save').addEventListener('click', () => doSave(false));
     $('saveAs').addEventListener('click', () => doSave(true)); $('pin').addEventListener('click', doPin);
     $('cropbar').addEventListener('mousedown', e => e.preventDefault());
@@ -701,13 +1012,28 @@
 
     const local = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     const capture = id => { try { cv.setPointerCapture(id); } catch (e) { /* 이미 끝난 포인터면 그냥 진행 */ } };
+    const startPan = e => {
+      pan = { id: e.pointerId, btn: e.button, x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty };
+      capture(e.pointerId); updateCursor(); requestRender();
+    };
+    const endPan = () => {
+      if (!pan) return;
+      if (pan.btn === 2) suppressCtx = performance.now() + 400;
+      const id = pan.id; pan = null;
+      try { cv.releasePointerCapture(id); } catch (e) { /* 이미 해제된 포인터면 무시 */ }
+      updateCursor(); requestRender();
+    };
     let ptr = null;
-    cv.addEventListener('mousedown', e => e.preventDefault()); // 초점 이동·가운데 버튼 자동 스크롤을 막는다
+    cv.addEventListener('contextmenu', e => e.preventDefault());
+    stage.addEventListener('contextmenu', e => { if (!e.target.closest('.ted')) e.preventDefault(); });
+    window.addEventListener('contextmenu', e => { if (pan || performance.now() < suppressCtx) e.preventDefault(); }, true);
+    cv.addEventListener('mousedown', e => e.preventDefault()); // 초점 이동·가운데 버튼 자동 스크롤·텍스트 입력 blur를 막는다
     cv.addEventListener('pointerdown', e => {
-      if (!base) return;
-      if (e.button === 1 || (e.button === 0 && space)) {
-        pan = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty };
-        capture(e.pointerId); updateCursor(); return;
+      if (!base || pan) return;
+      if (e.button === 2 || e.button === 1 || (e.button === 0 && space)) {
+        if (action) return; // 왼쪽 버튼 드래그 도중 우클릭·가운데 버튼은 무시해 진행 중인 편집이 깨지지 않게 한다
+        if (e.button === 2) suppressCtx = performance.now() + 400;
+        startPan(e); return;
       }
       if (e.button !== 0 || action) return;
       commitText();
@@ -717,25 +1043,43 @@
     });
     cv.addEventListener('pointermove', e => {
       const [x, y] = local(e); mouse = e.pointerType === 'touch' ? null : [x, y];
+      if (pan) {
+        if (e.pointerId !== pan.id) return;
+        const mask = pan.btn === 2 ? 2 : pan.btn === 1 ? 4 : 1;
+        if (e.pointerType === 'mouse' && (e.buttons & mask) === 0) { endPan(); return; }
+        view.tx = pan.tx + e.clientX - pan.x; view.ty = pan.ty + e.clientY - pan.y; view.auto = false;
+        if (clampView()) { pan.tx = view.tx; pan.ty = view.ty; pan.x = e.clientX; pan.y = e.clientY; }
+        requestRender(); return;
+      }
       if (S.tool === 'eraser') requestRender(); // 원형 커서가 따라오게
-      if (pan) { view.tx = pan.tx + e.clientX - pan.x; view.ty = pan.ty + e.clientY - pan.y; view.auto = false; requestRender(); return; }
       if (action && e.pointerId === ptr) { drag(toImg(x, y)); return; }
       if (S.tool === 'select' && base) { const h = !!hitTop(toImg(x, y)); if (h !== hoverHit) { hoverHit = h; updateCursor(); } }
       if (S.tool === 'crop' && base) { const k = cropPart(toImg(x, y)); if (k !== hoverCrop) { hoverCrop = k; updateCursor(); } }
     });
     cv.addEventListener('pointerleave', () => { mouse = null; if (S.tool === 'eraser') requestRender(); });
     cv.addEventListener('pointerup', e => {
-      if (pan) { pan = null; updateCursor(); return; }
+      if (pan) { if (e.pointerId === pan.id && (e.button === pan.btn || e.button === -1 || e.buttons === 0)) endPan(); return; }
       if (action && e.pointerId === ptr) { const [x, y] = local(e); drag(toImg(x, y)); release(); }
       ptr = null;
     });
-    cv.addEventListener('pointercancel', () => { pan = null; ptr = null; cancelAction(); updateCursor(); });
+    cv.addEventListener('lostpointercapture', e => { if (pan && e.pointerId === pan.id) endPan(); });
+    cv.addEventListener('pointercancel', () => { endPan(); ptr = null; cancelAction(); updateCursor(); });
     cv.addEventListener('wheel', e => {
       e.preventDefault(); if (!base) return;
       const [x, y] = local(e);
       zoomAt(x, y, Math.exp(-(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY) * 0.0015));
+      if (pan) { pan.x = e.clientX; pan.y = e.clientY; pan.tx = view.tx; pan.ty = view.ty; }
     }, { passive: false });
-    new ResizeObserver(() => { if (view.auto) fit(); else requestRender(); }).observe(stage);
+    new ResizeObserver(() => { if (view.auto) fit(); else { clampView(); requestRender(); } }).observe(stage);
+    // 다른 배율 모니터로 창이 옮겨 CSS 크기는 같고 devicePixelRatio만 바뀌는 경우도 즉시 다시 그린다
+    let dprMql = null;
+    function watchDpr() {
+      if (!window.matchMedia) return;
+      dprMql = window.matchMedia('(resolution: ' + curDpr() + 'dppx)');
+      const onChange = () => { requestRender(); watchDpr(); };
+      if (dprMql.addEventListener) dprMql.addEventListener('change', onChange, { once: true });
+    }
+    watchDpr();
 
     const isButton = el => !!el && (el.tagName === 'BUTTON' || el.classList.contains('info'));
     document.addEventListener('keydown', e => {
@@ -768,18 +1112,22 @@
       if (e.code === 'Space' && !isButton(ae)) { e.preventDefault(); if (!space) { space = true; updateCursor(); requestRender(); } }
     });
     document.addEventListener('keyup', e => { if (e.code === 'Space' && space) { space = false; updateCursor(); requestRender(); } });
-    window.addEventListener('blur', () => { if (space) { space = false; updateCursor(); requestRender(); } });
+    window.addEventListener('blur', () => { flushAuto(); endPan(); if (space) { space = false; updateCursor(); requestRender(); } });
   }
 
   async function init() {
     loadSettings(); wire(); updateUi();
+    api.on('clipFlush', m => flushAuto().finally(() => api.clipFlushed(m.id)));
     try {
       const info = await api.getInit();
       if (info && info.name) initName = info.name;
       const res = await fetch(info.image);
       if (!res.ok) throw new Error('이미지를 열지 못했습니다. (' + res.status + ')');
-      const bmp = await createImageBitmap(await res.blob());
-      base = mk(bmp.width, bmp.height);
+      const blob = await res.blob();
+      let bmp;
+      try { bmp = await createImageBitmap(blob, { imageOrientation: 'none', colorSpaceConversion: 'none' }); }
+      catch (e) { bmp = await createImageBitmap(blob); }
+      base = mk(bmp.width, bmp.height); baseRev++;
       base.getContext('2d').drawImage(bmp, 0, 0);
       if (bmp.close) bmp.close();
       fit();
@@ -812,9 +1160,12 @@
     move(x0, y0, x1, y1) { setTool('select'); press({ x: x0, y: y0 }); drag({ x: x1, y: y1 }); release(); return state(); },
     pick(x, y) { setTool('select'); press({ x, y }); release(); return state().selected; },
     setColor: c => { setColor(c); return state(); }, setWidth: w => { setWidth(w); return state(); },
-    screen: (x, y) => { const r = cv.getBoundingClientRect(); return [r.left + x * view.scale + view.tx, r.top + y * view.scale + view.ty, view.scale]; }, // 이미지 좌표 → 창 좌표
+    screen: (x, y) => { const r = cv.getBoundingClientRect(); return [r.left + x * view.scale + snapTx(), r.top + y * view.scale + snapTy(), view.scale]; }, // 이미지 좌표 → 창 좌표
+    viewState: () => { const dpr = curDpr(); return { scale: view.scale, physScale: view.scale * dpr, dpr, tx: view.tx, ty: view.ty, rx: snapTx(), ry: snapTy(), auto: view.auto, panning: !!pan, cursor: cv.style.cursor, mode: renderMode }; },
+    setZoom: (phys, cx, cy) => { if (!base) return; const dpr = curDpr(), W = stage.clientWidth, H = stage.clientHeight; zoomAt(cx === undefined ? W / 2 : cx, cy === undefined ? H / 2 : cy, (phys / dpr) / view.scale); },
+    fit,
     number(x, y) { setTool('number'); press({ x, y }); release(); return state(); },
     undo: () => { undo(); return state(); }, redo: () => { redo(); return state(); },
-    exportBlob,
+    exportBlob, auto, snapshot, pump,
   };
 })();

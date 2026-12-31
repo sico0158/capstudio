@@ -25,7 +25,7 @@ static partial class TestRunner
 
     public static void Start(string name, string output)
     {
-        outFile = output; Clip.Dry = name != "clipboard";
+        outFile = output; Clip.Dry = name is not ("clipboard" or "autoclip");
         App.Tray.Ui.BeginInvoke(async () =>
         {
             var sw = Stopwatch.StartNew();
@@ -61,11 +61,19 @@ static partial class TestRunner
         "firstmp4" => FirstMp4(),
         "playstop" => PlayStop(),
         "inline" => InlineViews(),
+        "mux" => MuxView(),
+        "muxout" => MuxOut(),
         "capture" => CaptureCoords(),
         "record" => RecordAv(),
         "flows" => Flows(),
         "hotkey" => HotkeyFlow(),
         "clipboard" => ClipboardReal(),
+        "autoclip" => AutoClip(),
+        "folders" => FolderButtons(),
+        "recapture" => Recapture(),
+        "panzoom" => PanZoom(),
+        "giffloat" => GifFloatTest(),
+        "watermark" => WatermarkTest(),
         "idle" => IdleMemory(),
         "unit" => Unit(),
         "dialog" => RealDialog(),

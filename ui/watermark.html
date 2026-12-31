@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CapStudio 로고 설정</title>
+<!-- CUI (MIT) Copyright (c) 2026 The CUI authors — 색·크기·시간은 cui.css 변수만 쓴다 -->
+<link rel="stylesheet" href="cui.css">
+<link rel="stylesheet" href="fonts/pretendard.css">
+<script src="bridge-adapter.js"></script>
+<script src="common.js"></script>
+<style>
+html,body{height:100%;overflow:hidden}
+body{display:flex;flex-direction:column;background:var(--surface)}
+.wm-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 324px}
+
+/* 좌측 미리보기 */
+.wm-preview{
+  background:var(--page);border-right:1px solid var(--border);
+  padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;
+}
+.wm-preview-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--fg-2)}
+.wm-preview-top .warn{color:var(--warn);font-size:12px}
+.wm-stage{
+  flex:1;min-height:0;background:var(--raised);border:1px solid var(--border);border-radius:var(--r-control);
+  display:grid;place-items:center;padding:12px;overflow:hidden;
+}
+.wm-frame-box{
+  position:relative;max-width:100%;max-height:100%;border:1px solid var(--edge);background:var(--page);overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+}
+.wm-frame-box img{display:block;max-width:100%;max-height:100%;user-select:none;-webkit-user-drag:none}
+#snapImg{width:100%;height:100%;object-fit:contain}
+#wmOverlay{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+
+/* 우측 설정 패널 */
+.wm-ctrl{display:flex;flex-direction:column;min-height:0;background:var(--surface)}
+.wm-tabs{display:flex;gap:4px;padding:10px 14px 0;border-bottom:1px solid var(--border);flex:none}
+.wm-tab{
+  font:inherit;font-size:12px;font-weight:500;height:32px;padding:0 14px;
+  border:0;border-bottom:2px solid transparent;background:transparent;
+  color:var(--fg-2);cursor:pointer;margin-bottom:-1px;
+  transition:color var(--t-hover) var(--ease),border-color var(--t-state) var(--ease),transform var(--t-row) var(--spring);
+}
+.wm-tab:hover{color:var(--fg)}
+.wm-tab:active{transform:scale(.97)}
+.wm-tab[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--p-bg)}
+
+.wm-panels{flex:1;min-height:0;overflow-y:auto;padding:12px 16px}
+.wm-pane{display:flex;flex-direction:column;gap:10px;animation:wmFade var(--t-state) var(--ease) both}
+@keyframes wmFade{from{opacity:0;transform:translateY(3px)}}
+@media (prefers-reduced-motion:reduce){.wm-pane{animation:none}}
+
+.wm-sec{padding-top:8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:7px}
+.wm-sec-h{font-size:12px;font-weight:500;color:var(--fg-2);display:flex;align-items:center;gap:4px}
+.wm-row{display:flex;align-items:center;gap:8px}
+.wm-row .k{width:64px;flex:none;font-size:12px;color:var(--fg-2);display:inline-flex;align-items:center;gap:2px}
+.wm-row .v{flex:1;min-width:0;display:flex;align-items:center;gap:6px}
+.wm-row .field.full{flex:1;min-width:0}
+.field.sm{height:28px;padding:0 8px;font-size:12px;border-radius:6px;background:var(--page)}
+.field.num-in{width:56px;text-align:right;font-variant-numeric:tabular-nums;padding:0 6px}
+.lbl-s{font-size:12px;color:var(--fg-2);white-space:nowrap}
+.btn.xs{height:28px;padding:0 10px;font-size:12px;border-radius:6px}
+
+/* 3x3 9방향 앵커 그리드 */
+.anchor-wrap{display:flex;align-items:center;gap:14px}
+.anchor-grid{
+  display:grid;grid-template-columns:repeat(3,24px);gap:4px;
+  padding:6px;background:var(--page);border:1px solid var(--border);border-radius:8px;flex:none;
+}
+.anc{
+  width:24px;height:24px;border-radius:5px;border:1px solid var(--s-border);
+  background:var(--raised);cursor:pointer;display:grid;place-items:center;
+  transition:background-color var(--t-hover) var(--ease),border-color var(--t-hover) var(--ease),transform var(--t-row) var(--spring);
+}
+.anc:hover{border-color:var(--edge)}
+.anc:active{transform:scale(.95)}
+.anc::after{content:"";width:5px;height:5px;border-radius:1px;background:var(--fg-3)}
+.anc[aria-pressed="true"]{background:var(--p-bg);border-color:var(--p-bg)}
+.anc[aria-pressed="true"]::after{background:var(--p-fg)}
+.margin-col{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
+.margin-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.margin-row span{font-size:12px;color:var(--fg-2);white-space:nowrap}
+
+/* 색상 선택 견본(.sw는 PurpleScan 제외 대상) */
+.sw{
+  width:34px;height:26px;padding:2px;border-radius:6px;border:1px solid var(--edge);
+  background:var(--page);cursor:pointer;flex:none;
+}
+.sw::-webkit-color-swatch-wrapper{padding:0}
+.sw::-webkit-color-swatch{border:0;border-radius:3px}
+
+.wm-foot{
+  padding:10px 16px;border-top:1px solid var(--border);background:var(--page);
+  display:flex;justify-content:flex-end;gap:8px;flex:none;
+}
+</style>
+</head>
+<body>
+<div class="wm-body">
+  <section class="wm-preview">
+    <div class="wm-preview-top">
+      <span>실시간 미리보기</span>
+      <span id="warnMissing" class="warn" hidden>로고 파일 없음</span>
+      <span id="dimText" class="num">640 × 480</span>
+    </div>
+    <div class="wm-stage">
+      <div class="wm-frame-box" id="frameBox">
+        <img id="snapImg" alt="녹화 영역 미리보기">
+        <img id="wmOverlay" alt="" hidden>
+      </div>
+    </div>
+  </section>
+
+  <section class="wm-ctrl">
+    <div class="wm-tabs" role="tablist" aria-label="워터마크 종류">
+      <button type="button" class="wm-tab" id="tabLogo" role="tab" aria-selected="true" aria-controls="paneLogo">로고 이미지</button>
+      <button type="button" class="wm-tab" id="tabText" role="tab" aria-selected="false" aria-controls="paneText">글자</button>
+    </div>
+
+    <div class="wm-panels">
+      <!-- 로고 이미지 탭 -->
+      <div class="wm-pane" id="paneLogo" role="tabpanel" aria-labelledby="tabLogo">
+        <label class="check"><input type="checkbox" id="logoEnabled">로고 이미지 사용</label>
+
+        <div class="wm-sec">
+          <div class="wm-sec-h">이미지 파일</div>
+          <div class="wm-row">
+            <input class="field sm full mono" id="logoPath" readonly placeholder="선택된 파일 없음" aria-label="로고 이미지 경로">
+            <button type="button" class="btn xs" id="pickLogo">찾아보기</button>
+          </div>
+          <div class="wm-row">
+            <span class="k">크기(%)</span>
+            <div class="v">
+              <input class="field sm num-in" type="number" id="logoScale" min="10" max="400" step="5" value="100" aria-label="로고 크기 비율">
+              <span class="lbl-s" style="margin-left:4px">투명도</span>
+              <span class="info" data-tip="0 투명, 255 불투명"></span>
+              <input class="field sm num-in" type="number" id="logoAlpha" min="0" max="255" step="5" value="255" aria-label="로고 투명도">
+            </div>
+          </div>
+        </div>
+
+        <div class="wm-sec">
+          <div class="wm-sec-h">위치 설정</div>
+          <div class="anchor-wrap">
+            <div class="anchor-grid" id="logoAnchors" role="group" aria-label="로고 9방향 위치"></div>
+            <div class="margin-col">
+              <div class="margin-row"><span>좌우 여백</span><input class="field sm num-in" type="number" id="logoMarginX" min="0" max="2000" value="10" aria-label="로고 좌우 여백"></div>
+              <div class="margin-row"><span>상하 여백</span><input class="field sm num-in" type="number" id="logoMarginY" min="0" max="2000" value="10" aria-label="로고 상하 여백"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 글자 탭 -->
+      <div class="wm-pane" id="paneText" role="tabpanel" aria-labelledby="tabText" hidden>
+        <label class="check"><input type="checkbox" id="textEnabled">글자 사용</label>
+
+        <div class="wm-row">
+          <span class="k"><label for="wmText">문구</label></span>
+          <div class="v"><input class="field sm full" type="text" id="wmText" maxlength="200" placeholder="워터마크 문구" aria-label="워터마크 문구"></div>
+        </div>
+
+        <div class="wm-sec">
+          <div class="wm-sec-h">글자 스타일</div>
+          <div class="wm-row">
+            <span class="k">색상</span>
+            <div class="v">
+              <input class="sw" type="color" id="textColorPick" value="#E53935" aria-label="글자 색상 선택">
+              <input class="field sm mono" id="textColorHex" style="width:84px" value="#E53935" maxlength="7" aria-label="글자 색상 코드">
+            </div>
+          </div>
+          <div class="wm-row">
+            <span class="k">폰트</span>
+            <div class="v">
+              <input class="field sm full" id="fontSummary" readonly value="Pretendard, 14 Bold" aria-label="선택된 폰트">
+              <button type="button" class="btn xs" id="pickFont">선택</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="wm-sec">
+          <div class="wm-sec-h">외곽선</div>
+          <div class="wm-row">
+            <span class="k">선 색상</span>
+            <div class="v">
+              <input class="sw" type="color" id="outlineColorPick" value="#4A0E0E" aria-label="외곽선 색상 선택">
+              <input class="field sm mono" id="outlineColorHex" style="width:78px" value="#4A0E0E" maxlength="7" aria-label="외곽선 색상 코드">
+              <span class="lbl-s">두께</span>
+              <input class="field sm num-in" style="width:44px" type="number" id="outlineWidth" min="0" max="20" value="2" aria-label="외곽선 두께">
+            </div>
+          </div>
+          <div class="wm-row">
+            <span class="k">투명도<span class="info" data-tip="0 투명, 255 불투명"></span></span>
+            <div class="v">
+              <input class="field sm num-in" type="number" id="textAlpha" min="0" max="255" step="5" value="255" aria-label="글자 투명도">
+            </div>
+          </div>
+        </div>
+
+        <div class="wm-sec">
+          <div class="wm-sec-h">위치 설정</div>
+          <div class="anchor-wrap">
+            <div class="anchor-grid" id="textAnchors" role="group" aria-label="글자 9방향 위치"></div>
+            <div class="margin-col">
+              <div class="margin-row"><span>좌우 여백</span><input class="field sm num-in" type="number" id="textMarginX" min="0" max="2000" value="10" aria-label="글자 좌우 여백"></div>
+              <div class="margin-row"><span>상하 여백</span><input class="field sm num-in" type="number" id="textMarginY" min="0" max="2000" value="10" aria-label="글자 상하 여백"></div>
+              <div class="margin-row"><span>각도(°)</span><input class="field sm num-in" type="number" id="textAngle" min="-180" max="180" value="0" aria-label="글자 회전 각도"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="wm-foot">
+      <button type="button" class="btn sm" id="btnCancel">취소</button>
+      <button type="button" class="btn sm primary" id="btnApply">적용</button>
+    </footer>
+  </section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const cs = window.capStudio;
+  const $ = id => document.getElementById(id);
+  const ANCHOR_LABELS = ['좌상', '상중', '우상', '좌중', '중앙', '우중', '좌하', '하중', '우하'];
+
+  let frameW = 640, frameH = 480;
+  let draft = {
+    logoEnabled: false, logoPath: '', logoScale: 100, logoAlpha: 255, logoAnchor: 0, logoMarginX: 10, logoMarginY: 10,
+    textEnabled: false, text: '', textColor: '#E53935', fontFamily: 'Pretendard', fontSize: 14, fontBold: true, fontItalic: false,
+    outlineColor: '#4A0E0E', outlineWidth: 2, textAlpha: 255, textAnchor: 0, textMarginX: 10, textMarginY: 10, textAngle: 0,
+  };
+  let previewSeq = 0, previewTimer = 0, lastRenderMs = 0, lastLogoMissing = false;
+
+  function buildAnchorGrid(boxId, key) {
+    const box = $(boxId);
+    box.textContent = '';
+    for (let i = 0; i < 9; i++) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'anc';
+      b.dataset.idx = String(i);
+      b.setAttribute('aria-label', ANCHOR_LABELS[i]);
+      b.setAttribute('aria-pressed', 'false');
+      b.addEventListener('click', () => {
+        draft[key] = i;
+        paintAnchors(boxId, i);
+        schedulePreview();
+      });
+      box.append(b);
+    }
+  }
+
+  function paintAnchors(boxId, active) {
+    $(boxId).querySelectorAll('.anc').forEach(b => {
+      b.setAttribute('aria-pressed', String(Number(b.dataset.idx) === active));
+    });
+  }
+
+  function normHex(raw, fallback) {
+    const s = String(raw || '').trim();
+    const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
+    if (!m) return fallback;
+    let h = m[1];
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    return '#' + h.toUpperCase();
+  }
+
+  function clampInt(val, min, max, fallback) {
+    const n = Math.round(Number(val));
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  }
+
+  function fontLabel() {
+    const parts = [draft.fontFamily || 'Pretendard', String(draft.fontSize || 14)];
+    const st = [];
+    if (draft.fontBold) st.push('Bold');
+    if (draft.fontItalic) st.push('Italic');
+    return parts.join(', ') + (st.length ? ' ' + st.join(' ') : '');
+  }
+
+  function paintForm() {
+    $('logoEnabled').checked = !!draft.logoEnabled;
+    $('logoPath').value = draft.logoPath || '';
+    $('logoScale').value = draft.logoScale;
+    $('logoAlpha').value = draft.logoAlpha;
+    $('logoMarginX').value = draft.logoMarginX;
+    $('logoMarginY').value = draft.logoMarginY;
+    paintAnchors('logoAnchors', draft.logoAnchor);
+
+    $('textEnabled').checked = !!draft.textEnabled;
+    $('wmText').value = draft.text || '';
+    $('textColorPick').value = draft.textColor;
+    $('textColorHex').value = draft.textColor;
+    $('fontSummary').value = fontLabel();
+    $('outlineColorPick').value = draft.outlineColor;
+    $('outlineColorHex').value = draft.outlineColor;
+    $('outlineWidth').value = draft.outlineWidth;
+    $('textAlpha').value = draft.textAlpha;
+    $('textMarginX').value = draft.textMarginX;
+    $('textMarginY').value = draft.textMarginY;
+    $('textAngle').value = draft.textAngle;
+    paintAnchors('textAnchors', draft.textAnchor);
+  }
+
+  function fitFrameBox() {
+    const box = $('frameBox');
+    box.style.aspectRatio = `${frameW} / ${frameH}`;
+    const stage = box.parentElement;
+    const sw = Math.max(60, stage.clientWidth - 24);
+    const sh = Math.max(60, stage.clientHeight - 24);
+    const k = Math.min(sw / frameW, sh / frameH, 1);
+    box.style.width = Math.max(40, Math.round(frameW * k)) + 'px';
+    box.style.height = Math.max(40, Math.round(frameH * k)) + 'px';
+  }
+
+  function setTab(which) {
+    const isLogo = which !== 'text';
+    $('tabLogo').setAttribute('aria-selected', String(isLogo));
+    $('tabText').setAttribute('aria-selected', String(!isLogo));
+    $('paneLogo').hidden = !isLogo;
+    $('paneText').hidden = isLogo;
+  }
+
+  async function renderPreviewNow() {
+    if (!cs) return;
+    const seq = ++previewSeq;
+    try {
+      const r = await cs.previewWatermark({ width: frameW, height: frameH, watermark: draft });
+      if (seq !== previewSeq) return;
+      lastRenderMs = r.renderMs || 0;
+      lastLogoMissing = !!r.logoMissing;
+      $('warnMissing').hidden = !lastLogoMissing;
+      const ov = $('wmOverlay');
+      if (r.dataUrl) { ov.src = r.dataUrl; ov.hidden = false; } else { ov.hidden = true; }
+      return r;
+    } catch (e) {
+      csUi.toast((e && e.message) || '미리보기 실패', 'bad');
+      return null;
+    }
+  }
+
+  function schedulePreview() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => { renderPreviewNow(); }, 40);
+  }
+
+  function bindNum(id, key, min, max) {
+    const inp = $(id);
+    const sync = () => {
+      draft[key] = clampInt(inp.value, min, max, draft[key]);
+      schedulePreview();
+    };
+    inp.addEventListener('input', sync);
+    inp.addEventListener('change', () => { sync(); inp.value = draft[key]; });
+  }
+
+  function bindColor(pickId, hexId, key) {
+    const pick = $(pickId), hex = $(hexId);
+    pick.addEventListener('input', () => {
+      draft[key] = normHex(pick.value, draft[key]);
+      hex.value = draft[key];
+      schedulePreview();
+    });
+    hex.addEventListener('change', () => {
+      draft[key] = normHex(hex.value, draft[key]);
+      hex.value = draft[key];
+      pick.value = draft[key];
+      schedulePreview();
+    });
+  }
+
+  function makeFallbackSnap(w, h) {
+    const c = document.createElement('canvas');
+    c.width = Math.min(w, 640); c.height = Math.min(h, 480);
+    const g = c.getContext('2d');
+    g.fillStyle = '#262626'; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#2d2d2d';
+    const sz = 20;
+    for (let y = 0; y < c.height; y += sz)
+      for (let x = ((y / sz) % 2) * sz; x < c.width; x += sz * 2)
+        g.fillRect(x, y, sz, sz);
+    return c.toDataURL('image/png');
+  }
+
+  buildAnchorGrid('logoAnchors', 'logoAnchor');
+  buildAnchorGrid('textAnchors', 'textAnchor');
+
+  $('tabLogo').addEventListener('click', () => setTab('logo'));
+  $('tabText').addEventListener('click', () => setTab('text'));
+
+  $('logoEnabled').addEventListener('change', e => { draft.logoEnabled = e.target.checked; schedulePreview(); });
+  $('pickLogo').addEventListener('click', async () => {
+    if (!cs) return;
+    try {
+      const p = await cs.pickLogoFile();
+      if (!p) return;
+      draft.logoPath = p;
+      draft.logoEnabled = true;
+      paintForm();
+      renderPreviewNow();
+    } catch (e) { csUi.toast((e && e.message) || '파일 선택 실패', 'bad'); }
+  });
+  bindNum('logoScale', 'logoScale', 10, 400);
+  bindNum('logoAlpha', 'logoAlpha', 0, 255);
+  bindNum('logoMarginX', 'logoMarginX', 0, 2000);
+  bindNum('logoMarginY', 'logoMarginY', 0, 2000);
+
+  $('textEnabled').addEventListener('change', e => { draft.textEnabled = e.target.checked; schedulePreview(); });
+  $('wmText').addEventListener('input', e => { draft.text = e.target.value; schedulePreview(); });
+  bindColor('textColorPick', 'textColorHex', 'textColor');
+  bindColor('outlineColorPick', 'outlineColorHex', 'outlineColor');
+  bindNum('outlineWidth', 'outlineWidth', 0, 20);
+  bindNum('textAlpha', 'textAlpha', 0, 255);
+  bindNum('textMarginX', 'textMarginX', 0, 2000);
+  bindNum('textMarginY', 'textMarginY', 0, 2000);
+  bindNum('textAngle', 'textAngle', -180, 180);
+
+  $('pickFont').addEventListener('click', async () => {
+    if (!cs) return;
+    try {
+      const r = await cs.pickWatermarkFont({
+        fontFamily: draft.fontFamily, fontSize: draft.fontSize,
+        fontBold: draft.fontBold, fontItalic: draft.fontItalic,
+      });
+      if (!r) return;
+      draft.fontFamily = r.fontFamily;
+      draft.fontSize = r.fontSize;
+      draft.fontBold = !!r.fontBold;
+      draft.fontItalic = !!r.fontItalic;
+      $('fontSummary').value = fontLabel();
+      renderPreviewNow();
+    } catch (e) { csUi.toast((e && e.message) || '폰트 선택 실패', 'bad'); }
+  });
+
+  async function applyAndClose() {
+    if (!cs) return;
+    try {
+      const hasContent = (draft.logoEnabled && !!draft.logoPath.trim()) || (draft.textEnabled && !!draft.text.trim());
+      await cs.saveWatermark(Object.assign({}, draft, hasContent ? { enabled: true } : {}));
+      cs.closeWindow();
+    } catch (e) { csUi.toast((e && e.message) || '저장 실패', 'bad'); }
+  }
+
+  $('btnCancel').addEventListener('click', () => { if (cs) cs.closeWindow(); });
+  $('btnApply').addEventListener('click', applyAndClose);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      const tip = document.getElementById('tip');
+      if (tip && tip.hasAttribute('data-open')) return;
+      if (cs) cs.closeWindow();
+    }
+    else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') applyAndClose();
+  }, true);
+  addEventListener('resize', fitFrameBox);
+
+  async function init() {
+    if (cs) {
+      const [initData, wm] = await Promise.all([cs.getInit(), cs.getWatermark()]);
+      if (initData) {
+        frameW = Math.max(16, Number(initData.width) || 640);
+        frameH = Math.max(16, Number(initData.height) || 480);
+        $('snapImg').src = initData.snapshot || makeFallbackSnap(frameW, frameH);
+      } else {
+        $('snapImg').src = makeFallbackSnap(frameW, frameH);
+      }
+      if (wm) Object.assign(draft, wm);
+    } else {
+      $('snapImg').src = makeFallbackSnap(frameW, frameH);
+    }
+    $('dimText').textContent = `${frameW} × ${frameH}`;
+    paintForm();
+    fitFrameBox();
+    // 로고는 없고 글자만 켜져 있으면 글자 탭부터 연다
+    if (!draft.logoEnabled && draft.textEnabled) setTab('text');
+    await renderPreviewNow();
+  }
+
+  const ready = init();
+  window.watermarkTest = {
+    ready,
+    setTab,
+    renderPreviewNow,
+    getDraft: () => Object.assign({}, draft),
+    setDraft: patch => { Object.assign(draft, patch); paintForm(); return renderPreviewNow(); },
+    metrics: () => ({ frameW, frameH, lastRenderMs, lastLogoMissing, overlaySrcLen: ($('wmOverlay').src || '').length }),
+  };
+})();
+</script>
+</body>
+</html>

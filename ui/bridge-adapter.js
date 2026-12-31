@@ -73,7 +73,7 @@
     saveAllMp4WithAudio: a => { const { videoBytes, ...rest } = a || {}; return call('saveAllMp4WithAudio', rest, videoBytes); },
     pickVideo: () => call('pickVideo'),
     pickAudio: () => call('pickAudio'),
-    chooseOutput: () => call('chooseOutput'),
+    chooseOutput: a => call('chooseOutput', a), // { name, dir } 없으면 원본 기본 이름
     mux: a => call('mux', a),
     showOutput: file => call('showOutput', { file }),
     openExportFile: file => call('openExportFile', { file }),
@@ -96,6 +96,7 @@
     pickFfmpeg: () => call('pickFfmpeg'),
     cancelJob: id => call('cancelJob', { id }),
     startCapture: (mode, delay) => call('startCapture', { mode, delay: delay || 0 }),
+    recapture: unsaved => call('recapture', { unsaved: !!unsaved }), // 편집 창의 [새 캡처]
     startRecord: kind => call('startRecord', { kind }),
     openWindow: (name, file) => call('openWindow', { name, file: file || null }),
     closeWindow: () => call('closeWindow'),
@@ -103,10 +104,15 @@
     openPath: file => call('openPath', { file }),
     showInFolder: file => call('showInFolder', { file }),
     pickFolder: kind => call('pickExportFolder', { kind }),
+    openFolder: (kind, strict) => call('openFolder', { kind, strict: !!strict }), // 저장되는 폴더를 탐색기로 연다. 연결된 폴더를 못 써서 앱 폴더를 열면 { fallback: true }, strict면 그때 오류
     clearFolder: kind => call('clearExportFolder', { kind }),
     copyFileToClipboard: file => call('copyFileToClipboard', { file }),
     copyText: text => call('copyText', { text }),
     copyImageToClipboard: png => call('copyImageToClipboard', null, png),
+    clipTyped: () => wv.postMessage({ t: 'typed' }), // 편집 창: 텍스트 칸에 글자를 침(아직 확정 전)
+    clipEdited: late => wv.postMessage({ t: 'edit', late: !!late }), // 편집 창: 편집이 하나 끝남(그 뒤 다른 곳에서 복사했는지 프로그램이 가려낸다)
+    autoCopyImage: png => call('autoCopyImage', null, png), // 편집 창 자동 복사. 편집 뒤 다른 곳에서 복사했으면 넣지 않고 false
+    clipFlushed: id => wv.postMessage({ t: 'clipFlushed', id }), // clipFlush 알림(창을 벗어남·닫기 직전)에 대한 답
     pinImage: png => call('pinImage', null, png),
     saveCapture: (png, opt) => call('saveCapture', opt || {}, png),
     beginFrames: () => call('beginFrames'),
@@ -115,6 +121,15 @@
     exportGifFfmpeg: a => call('exportGifFfmpeg', a),
     cropVideo: a => call('cropVideo', a),
     ffmpegInfo: () => call('ffmpegInfo'),
+    getWatermark: () => call('getWatermark'),
+    saveWatermark: a => call('saveWatermark', a),
+    previewWatermark: a => call('previewWatermark', a),
+    pickLogoFile: () => call('pickLogoFile'),
+    pickWatermarkFont: a => call('pickWatermarkFont', a),
+    mediaInfo: path => call('mediaInfo', { path }), // 오디오 합성: 길이·크기·소리 유무·읽을 주소
+    mediaPeaks: (path, slot) => call('mediaPeaks', { path, slot }), // 파형(base64, 한 칸 0~255)과 실제 소리 길이
+    audioPreview: (path, duration) => call('audioPreview', { path, duration }), // 위치가 정확한 미리듣기 WAV
+    muxTarget: (video, output) => call('muxTarget', { video, output }),
     update: a => call('update', a), // { act: state·check·download·cancel·later·ack·settings·file·apply, auto, proxy } → 업데이트 상태
     notify: name => wv.postMessage({ t: 'event', name }),
     viewChanged: name => wv.postMessage({ t: 'view', name }), // 통합 창에서 지금 보이는 화면

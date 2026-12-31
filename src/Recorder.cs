@@ -15,12 +15,15 @@ namespace CapStudio;
 class Recorder
 {
     public static Recorder Current;
-    public class Stats { public long Frames, Duplicates; public double Seconds; public int Fps; public bool Audio; public string AudioFormat = ""; public long AudioBytes, PadBytes; public string File; public Size Size; }
+    public class Stats { public long Frames, Duplicates; public double Seconds; public int Fps; public bool Audio; public string AudioFormat = ""; public long AudioBytes, PadBytes; public string File; public Size Size; public double WatermarkAvgMs; }
     public static Stats LastStats;
 
     public readonly string Kind; public readonly Rectangle Rect;
     readonly int fps; readonly bool wantCursor; bool audio;
     readonly string temp;
+    readonly GifFloatSession floatSession;
+    WatermarkLayer watermark;
+    double wmTotalMs; long wmSamples;
     Process ff; Stream vin; NamedPipeServerStream apipe; WasapiLoopbackCapture cap; WaveFormat wf;
     Thread videoThread, audioThread;
     readonly Stopwatch clock = new();
@@ -38,15 +41,27 @@ class Recorder
         if (Current != null) return;
         rect = Coords.Even(rect);
         if (rect.Width < 16 || rect.Height < 16) throw new Exception("녹화 영역이 너무 작습니다.");
-        var r = new Recorder(kind, rect);
+        var r = new Recorder(kind, rect, null, null);
         Current = r;
         try { r.Start(); }
         catch { Current = null; r.Cleanup(true); throw; }
     }
 
-    Recorder(string kind, Rectangle rect)
+    /// <summary>GIF 플로팅 세션에서 녹화를 시작한다. 별도 RegionFrame·RecordBar를 띄우지 않고 세션 UI와 캐시 워터마크를 연동한다</summary>
+    public static Recorder BeginFloat(GifFloatSession session, Rectangle rect, WatermarkLayer wm)
     {
-        Kind = kind; Rect = rect;
+        if (Current != null) throw new Exception("이미 녹화가 진행 중입니다.");
+        rect = Coords.Even(rect);
+        if (rect.Width < 16 || rect.Height < 16) throw new Exception("녹화 영역이 너무 작습니다.");
+        var r = new Recorder("gif", rect, session, wm);
+        Current = r;
+        try { r.Start(); return r; }
+        catch { Current = null; r.Cleanup(true, notifyFloat: false); throw; }
+    }
+
+    Recorder(string kind, Rectangle rect, GifFloatSession session, WatermarkLayer wm)
+    {
+        Kind = kind; Rect = rect; floatSession = session; watermark = wm;
         fps = kind == "gif" ? Store.S.gifFps : Store.S.mp4Fps;
         audio = kind == "mp4" && Store.S.recordAudio;
         wantCursor = Store.S.recordCursor;
@@ -100,8 +115,7 @@ class Recorder
         ff.BeginErrorReadLine(); ff.BeginOutputReadLine();
         vin = ff.StandardInput.BaseStream;
 
-        frame = new RegionFrame(Rect); frame.Show();
-        bar = new RecordBar(this); bar.Show();
+        if (floatSession == null) { frame = new RegionFrame(Rect); frame.Show(); bar = new RecordBar(this); bar.Show(); }
 
         clock.Start();
         videoThread = new Thread(VideoLoop) { IsBackground = true, Name = "rec-video", Priority = ThreadPriority.AboveNormal }; videoThread.Start();
@@ -131,6 +145,13 @@ class Recorder
                 if (frames > due) { int ms = (int)((frames / (double)fps - t) * 1000); Thread.Sleep(Math.Clamp(ms, 1, 50)); continue; }
                 if (CaptureOverlay.TestGrab != null) ScreenGrab.GrabTo(mem, Rect); else W.BitBlt(mem, 0, 0, w, h, screen, Rect.X, Rect.Y, W.SRCCOPY | W.CAPTUREBLT);
                 if (wantCursor) DrawCursor(mem);
+                if (watermark != null)
+                {
+                    long wm0 = Stopwatch.GetTimestamp();
+                    watermark.Draw(mem);
+                    wmTotalMs += (Stopwatch.GetTimestamp() - wm0) * 1000.0 / Stopwatch.Frequency;
+                    wmSamples++;
+                }
                 var span = new ReadOnlySpan<byte>((void*)bits, size);
                 vin.Write(span); frames++;
                 // 찍는 데 한 프레임보다 오래 걸렸으면 같은 그림으로 채운다
@@ -196,8 +217,9 @@ class Recorder
     {
         if (ended) return; ended = true;
         bar?.SetClosing();
+        floatSession?.Bar?.SetClosing();
         var ok = await Task.Run(Finish);
-        var stats = new Stats { Frames = frames, Duplicates = dupes, Seconds = clock.Elapsed.TotalSeconds, Fps = fps, Audio = audio, AudioFormat = audio ? $"{wf.SampleRate}Hz {wf.Channels}ch" : "", AudioBytes = audioBytes, PadBytes = padBytes, File = temp, Size = Rect.Size };
+        var stats = new Stats { Frames = frames, Duplicates = dupes, Seconds = clock.Elapsed.TotalSeconds, Fps = fps, Audio = audio, AudioFormat = audio ? $"{wf.SampleRate}Hz {wf.Channels}ch" : "", AudioBytes = audioBytes, PadBytes = padBytes, File = temp, Size = Rect.Size, WatermarkAvgMs = wmSamples > 0 ? Math.Round(wmTotalMs / wmSamples, 3) : 0 };
         LastStats = stats;
         Cleanup(false);
         Current = null;
@@ -243,12 +265,14 @@ class Recorder
         Log.Info("녹화 취소");
     }
 
-    void Cleanup(bool deleteFile)
+    void Cleanup(bool deleteFile, bool notifyFloat = true)
     {
         try { if (ff != null) { FfmpegService.Untrack(ff); ff.Dispose(); ff = null; } } catch { }
         try { cap?.Dispose(); cap = null; } catch { }
         try { apipe?.Dispose(); } catch { }
+        try { watermark?.Dispose(); watermark = null; } catch { }
         try { bar?.Close(); bar = null; frame?.Close(); frame = null; } catch { }
+        if (notifyFloat) try { floatSession?.OnRecorderFinished(); } catch { }
         try { busy?.Dispose(); busy = null; } catch { }
         if (deleteFile) { try { File.Delete(temp); } catch { } }
     }
@@ -340,8 +364,8 @@ class RecordBar : Form
     }
 }
 
-/// <summary>녹화 준비: 영역을 고른 뒤 바로 찍지 않는다. 테두리(파랑)를 고정해 보이고 영역 바깥 바에서 [녹화 시작]을 기다린다.
-/// Enter·같은 단축키 = 녹화 시작, Esc = 취소(파일 안 만듦), 다시 지정 = 영역 고르기부터</summary>
+/// <summary>MP4 녹화 준비: 영역을 고른 뒤 바로 찍지 않는다. 테두리(파랑)를 고정해 보이고 영역 바깥 바에서 [녹화 시작]을 기다린다.
+/// Enter·같은 단축키 = 녹화 시작, Esc = 취소(파일 안 만듦), 다시 지정 = 영역 고르기부터. (GIF 녹화는 GifFloatSession을 쓴다)</summary>
 class RecordReady : Form
 {
     public static RecordReady Current;

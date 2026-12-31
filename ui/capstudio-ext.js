@@ -207,6 +207,17 @@
   window.saveBlobToConfiguredFolder = async function (blob, name, kind) { const p = await origSave.apply(this, arguments); if (p && kind === 'gif') lastOutput = p; return p; };
   cs.on('download', m => { if (m.path && /\.gif$/i.test(m.path)) { lastOutput = m.path; if ($('closeConvertDialog').style.display !== 'none') fold(doneRow, true, 'flex'); } });
 
+  // ---------- 편집기 설정의 자동 저장 경로: 폴더 열기 · 위치 변경 ----------
+  for (const [kind, cap] of [['gif', 'Gif'], ['video', 'Video']]) {
+    const pick = $('pick' + cap + 'ExportFolder'); if (!pick) continue;
+    pick.textContent = '위치 변경';
+    pick.before(el('button', { type: 'button', id: 'csOpen' + cap + 'Folder', textContent: '폴더 열기', onclick: async () => {
+      const say = t => { $('exportFolderStatus').textContent = t; };
+      if (!$(kind + 'ExportFolder').value) { say('저장 폴더 미설정'); return; }
+      try { say(''); await cs.openFolder(kind, true); } catch (e) { say('폴더 열기 실패: ' + e.message); }
+    } }));
+  }
+
   // ---------- 1) 녹화가 끝난 영상 받기 ----------
   async function waitIdle() { for (let i = 0; i < 600 && busy; i++) await new Promise(r => setTimeout(r, 100)); }
   async function loadFromProgram(m) {
@@ -220,7 +231,24 @@
       cs.registerPath(f, m.path);
       showEditor();
       load(f);
-      if (m.kind === 'gif') $('gifTab').click(); else if (m.kind === 'mp4') $('videoTab').click();
+      if (m.kind === 'gif') {
+        $('gifTab').click();
+        if (m.resizeWidth > 0) {
+          const applyW = () => {
+            const wIn = $('width'); if (!wIn) return;
+            const val = String(m.resizeWidth);
+            if (!Array.from(wIn.options).some(o => o.value === val)) {
+              let custom = wIn.querySelector('option[data-cs-custom]');
+              if (!custom) { custom = document.createElement('option'); custom.dataset.csCustom = '1'; wIn.append(custom); }
+              custom.value = val; custom.textContent = val;
+            }
+            wIn.value = val;
+            wIn.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+          v.addEventListener('loadedmetadata', applyW, { once: true });
+          applyW();
+        }
+      } else if (m.kind === 'mp4') $('videoTab').click();
       cs.notify('videoLoaded');
     } catch (e) { say('녹화 영상을 불러오지 못했습니다: ' + e.message); cs.notify('videoLoadFailed'); }
     finally { loading--; reportWork(); }

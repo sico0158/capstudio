@@ -14,7 +14,7 @@ public sealed class UpdateOptions
     public string Version;                // 지금 버전 "0.4.1"
     public string LogFile;                // 기록 파일(없으면 안 남김)
     public string MarkFile;               // 설치 표식 파일 이름(있으면 새 버전 번호로 고침)
-    public string[] Skip = { "설치.cmd", "install.ps1", "제거.cmd", "uninstall.ps1" }; // 프로그램 폴더에 이미 있을 때만 바꾸는 설치용 파일
+    public string[] Skip = { "설치.cmd", "install.ps1", "install-dir.ps1", "제거.cmd", "uninstall.ps1" }; // 프로그램 폴더에 이미 있을 때만 바꾸는 설치용 파일
     public string[] ClearEnv = Array.Empty<string>(); // 자가 점검 때 지울 환경 변수
     public Func<string> Hold;             // 교체 직전에 부름. 작업 중이면 그 이름("레벨 가져오는 중")을, 아니면 새 작업을 막고 null
     public Action Release;                // 교체를 시작하지 못했을 때 막은 것을 풂
